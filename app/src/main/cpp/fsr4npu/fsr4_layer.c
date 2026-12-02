@@ -204,13 +204,14 @@ static int detect_supported_npu(const char *gpu_name) {
     const char *dir = getenv("WINLATOR_FSR4_DIR");
     if (!dir || !*dir) dir = getenv("DM_FSR4_DIR");
     if (!dir || !*dir) dir = "/data/user/0/com.winlator.cmod/files/fsr4";
-    char p_skel81[640], p_skel79[640], p_wpk_s8[640], p_wpk_i8[640];
+    char p_skel81[640], p_skel79[640], p_wpk_s8[640], p_wpk_i8[640], p_wpk_full_s8[640];
     snprintf(p_skel81, sizeof p_skel81, "%s/adsp/libQnnHtpV81Skel.so", dir);
     snprintf(p_skel79, sizeof p_skel79, "%s/adsp/libQnnHtpV79Skel.so", dir);
     snprintf(p_wpk_s8, sizeof p_wpk_s8, "%s/fsr412_lite/fsr412_lite_zc_s8.wpack", dir);
     snprintf(p_wpk_i8, sizeof p_wpk_i8, "%s/fsr412_lite/fsr412_lite_zc_i8.wpack", dir);
+    snprintf(p_wpk_full_s8, sizeof p_wpk_full_s8, "%s/fsr411_full/performance/fsr411_full_zc_s8.wpack", dir);
     int has_skel = (access(p_skel81, R_OK) == 0 || access(p_skel79, R_OK) == 0);
-    int has_wpk  = (access(p_wpk_s8, R_OK) == 0 || access(p_wpk_i8, R_OK) == 0);
+    int has_wpk  = (access(p_wpk_s8, R_OK) == 0 || access(p_wpk_i8, R_OK) == 0 || access(p_wpk_full_s8, R_OK) == 0);
     return (has_skel && has_wpk) ? 1 : 0;
 }
 
@@ -456,6 +457,8 @@ static const char *backend_id_str(int backend) {
         case WL_FSR_BACKEND_SGSR2_GPU:       return "sgsr2_gpu";
         case WL_FSR_BACKEND_FSR4_1_LITE_NPU: return "fsr4_1_lite_npu";
         case WL_FSR_BACKEND_FSR4_1_LITE_GPU: return "fsr4_1_lite_gpu";
+        case WL_FSR_BACKEND_FSR4_1_FULL_NPU: return "fsr4_1_full_npu";
+        case WL_FSR_BACKEND_FSR4_1_FULL_GPU: return "fsr4_1_full_gpu";
         default:                             return "auto";
     }
 }
@@ -467,6 +470,8 @@ static const char *backend_default_tag(int backend) {
         case WL_FSR_BACKEND_SGSR2_GPU:       return "SGSR2-Adreno";
         case WL_FSR_BACKEND_FSR4_1_LITE_NPU: return "FSR4.1-Lite-NPU";
         case WL_FSR_BACKEND_FSR4_1_LITE_GPU: return "FSR4.1-Lite-GPU";
+        case WL_FSR_BACKEND_FSR4_1_FULL_NPU: return "FSR4.1-Full-NPU";
+        case WL_FSR_BACKEND_FSR4_1_FULL_GPU: return "FSR4.1-Full-GPU";
         default:                             return "Auto";
     }
 }
@@ -477,11 +482,13 @@ static int parse_backend_str(const char *v) {
     if (!strncmp(v, "auto", 4)) return WL_FSR_BACKEND_AUTO;
     if (!strncmp(v, "sgsr2", 5) || !strncmp(v, "snapdragon", 10) || !strncmp(v, "gsr2", 4))
         return WL_FSR_BACKEND_SGSR2_GPU;
-    if (!strncmp(v, "fsr4_1_lite_gpu", 15) || !strncmp(v, "fsr4_1_full_gpu", 15) ||
-        !strncmp(v, "412_lite_gpu", 12) || !strncmp(v, "412_full_gpu", 12))
+    if (!strncmp(v, "fsr4_1_full_npu", 15) || !strncmp(v, "411_full_npu", 12) || !strncmp(v, "412_full_npu", 12))
+        return WL_FSR_BACKEND_FSR4_1_FULL_NPU;
+    if (!strncmp(v, "fsr4_1_full_gpu", 15) || !strncmp(v, "411_full_gpu", 12) || !strncmp(v, "412_full_gpu", 12))
+        return WL_FSR_BACKEND_FSR4_1_FULL_GPU;
+    if (!strncmp(v, "fsr4_1_lite_gpu", 15) || !strncmp(v, "412_lite_gpu", 12))
         return WL_FSR_BACKEND_FSR4_1_LITE_GPU;
-    if (!strncmp(v, "fsr4_1_lite_npu", 15) || !strncmp(v, "fsr4_1_full_npu", 15) ||
-        !strncmp(v, "412_lite_npu", 12) || !strncmp(v, "412_full_npu", 12) ||
+    if (!strncmp(v, "fsr4_1_lite_npu", 15) || !strncmp(v, "412_lite_npu", 12) ||
         !strncmp(v, "fsr4_0_npu", 10) || !strncmp(v, "fsr4_npu", 8) ||
         !strncmp(v, "fsr4", 4) || !strncmp(v, "npu", 3))
         return WL_FSR_BACKEND_FSR4_1_LITE_NPU;

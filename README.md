@@ -4,7 +4,7 @@
 
 # Winlator NeuralScale
 
-**Winlator NeuralScale** is a performance-focused fork of [StevenMXZ/Winlator-Ludashi](https://github.com/StevenMXZ/Winlator-Ludashi) (`5.0` / Winlator Bionic) featuring a **streamlined, live-switchable 4-mode upscaler suite** powered by **Qualcomm Hexagon HTP NPU offload**, **Qualcomm Snapdragon GSR 2**, **Adreno Vulkan DP4a compute shaders**, and **AMD FSR 3.1**, alongside a **Reflex-style low-latency Vulkan FPS limiter**, **RTX 2060 DLSS spoofing**, and **Winlator VRAM override fixes** for PC games running under Wine / DXVK / vkd3d-proton.
+**Winlator NeuralScale** is a performance-focused fork of [StevenMXZ/Winlator-Ludashi](https://github.com/StevenMXZ/Winlator-Ludashi) (`5.0` / Winlator Bionic) featuring a **live-switchable NeuralScale upscaler suite** powered by **Qualcomm Hexagon HTP NPU offload (AMD FSR 4.1.1 Full & FSR 4.1.2 Lite)**, **Qualcomm Snapdragon GSR 2**, **Adreno Vulkan DP4a compute shaders**, and **AMD FSR 3.1**, alongside **Smart Automatic 30s switching**, a **Reflex-style low-latency Vulkan FPS limiter**, **RTX 2060 DLSS spoofing**, and **Winlator VRAM override fixes** for PC games running under Wine / DXVK / vkd3d-proton.
 
 > Tested and verified on **Snapdragon 8 Elite Gen 5 (Adreno 840 + Hexagon HTP v81)** running **Cyberpunk 2077 (DX12)** and **Red Dead Redemption 2 (Vulkan)**.
 
@@ -12,17 +12,19 @@
 
 ## What This Fork Adds
 
-### 1. Streamlined 4-Mode Upscaler Suite (Live In-Game Sidebar Switching)
-Route game **DLSS / NVNGX**, **AMD FSR 4 (FidelityFX API 2.0)**, **FSR 3 / FSR 2**, and **Intel XeSS** calls across DX12 (via `vkd3d-proton` zero-copy Vulkan interop) and Vulkan games into any of these 4 modes — switchable **live mid-game** from Winlator's left sidebar without restarting:
+### 1. Live-Switchable NeuralScale Upscaler Suite (In-Game Sidebar)
+Route game **DLSS / NVNGX**, **AMD FSR 4 (FidelityFX API 2.0)**, **FSR 3 / FSR 2**, and **Intel XeSS** calls across DX12 (via `vkd3d-proton` zero-copy Vulkan interop) and Vulkan games into any of these modes — switchable **live mid-game** from Winlator's left sidebar without restarting:
 
 | Mode | Execution Target | What It Runs |
 | :--- | :--- | :--- |
 | **Off** | Passthrough | Clean bilinear bypass (zero upscaler overhead) |
-| **Automatic (Smart)** | Hardware + 30s Adaptive | Detects Hexagon NPU support (8 Elite / 8 Elite Gen 5 vs GPU-only chips), evaluates 30-second rolling FPS, FPS cap, and GPU-vs-NPU power scaling with wide hysteresis and permanent per-session fault blacklisting (zero retry loops) |
+| **Automatic (Smart)** | Hardware + 30s Adaptive | Detects Hexagon NPU support (8 Elite / 8 Elite Gen 5 vs GPU-only chips). On NPU devices, starts on **FSR 4.1.1 Full (NPU Sync when capped, Async uncapped)** and adapts over 30-second averages across Full NPU → Lite NPU → FSR 3.1 → SGSR 2 with wide hysteresis and permanent per-session fault blacklisting. On non-NPU chips, never activates NPU and adapts across FSR 3.1 / SGSR 2 / Lite GPU / Full GPU |
+| **FSR 4.1.1 Full (NPU)** | **Hexagon HTP NPU** + 2–3 GPU passes | **Genuine 12-block AMD FSR 4.1.1 Full INT8 neural network** compiled on-device via Qualcomm QNN (`libQnnHtpPrepare.so`) with **zero-copy `AHardwareBuffer` scratch**, native symmetric `SFIXED_POINT_8` graph (109 ops, 0 `Convert` passes, 0 CPU cache flushes), direct output write, SPD auto-exposure skip, and inter-frame Hexagon micro-sleep — saves ~8–10 ms GPU time vs Full GPU! |
+| **FSR 4.1.1 Full (GPU)** | Adreno GPU DP4a | Genuine 28-pass AMD FSR 4.1.1 Full INT8 model on GPU DP4a shaders with Tier 1 direct output write (0 `CmdBlitImage`) and conditional SPD skip |
+| **FSR 4.1.2 Lite (NPU)** | **Hexagon HTP NPU** + GPU pre/post | Genuine AMD FidelityFX 2.4.0 FSR 4.1.2 Lite INT8 neural network compiled on-device via Qualcomm QNN with zero-copy `AHardwareBuffer` scratch, native signed `SFIXED_POINT_8` graph, direct output write, SPD skip, and inter-frame micro-sleep |
+| **FSR 4.1.2 Lite (GPU)** | Adreno GPU DP4a | Same genuine AMD FSR 4.1.2 Lite INT8 model running 100% on GPU SPIR-V DP4a shaders with direct output write, SPD skip, trimmed barriers, and native Adreno wave widths |
 | **FSR 3.1 (GPU)** | Adreno GPU | Analytical temporal upscaling + RCAS sharpening on GPU with RDR2 DLSS exposure/reactive/subrect fixes (default on non-NPU devices & universal fallback) |
 | **Snapdragon GSR 2 (GPU)** | Adreno GPU | Qualcomm Snapdragon Game Super Resolution 2 (3-pass packed 32-bit YCoCg compute shaders) — lowest GPU frame time & bandwidth |
-| **FSR 4.1.2 Lite (NPU)** | **Hexagon HTP NPU** + GPU pre/post | Genuine AMD FidelityFX 2.4.0 FSR 4.1.2 Lite INT8 neural network compiled on-device via Qualcomm QNN (`libQnnHtpPrepare.so`) with **zero-copy `AHardwareBuffer` scratch**, native signed `SFIXED_POINT_8` graph (0 convert/pack/unpack passes, zero CPU cache-flush overhead), direct output write, SPD auto-exposure skip, and **inter-frame Hexagon micro-sleep** |
-| **FSR 4.1.2 Lite (GPU)** | Adreno GPU DP4a | Same genuine AMD FSR 4.1.2 Lite INT8 model running 100% on GPU SPIR-V DP4a shaders with direct output write, SPD skip, trimmed barriers, and native Adreno wave widths |
 
 ### 2. Low-Latency Pre-Frame FPS Limiter + NPU Power Profiles
 - **Reflex-style Vulkan FPS pacer:** Enforces max 1 frame in flight and sleeps *before* the game grabs input and renders the next frame (fixing Winlator's ~100 ms 3–4 frame swapchain queue stacking at 30/40 FPS and stopping mailbox burst-discarded GPU/NPU frames). Works both with upscalers active and in passive mode when upscalers are Off.

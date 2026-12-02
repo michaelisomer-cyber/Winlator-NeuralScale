@@ -4,6 +4,7 @@ add_library(VkLayer_winlator_fsr4_npu SHARED
     fsr4_layer.c
     fsr4_pipeline.c
     fsr412_lite.c
+    fsr411_full_gpu.c
     fsr3_gpu.c
     sgsr2_gpu.c
     fsr4_qnn.c

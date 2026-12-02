@@ -22,6 +22,8 @@ private const val PRIMARY_FSR3_GPU = "fsr3_gpu"
 private const val PRIMARY_SGSR2_GPU = "sgsr2_gpu"
 private const val PRIMARY_FSR4_1_LITE_NPU = "fsr4_1_lite_npu"
 private const val PRIMARY_FSR4_1_LITE_GPU = "fsr4_1_lite_gpu"
+private const val PRIMARY_FSR4_1_FULL_NPU = "fsr4_1_full_npu"
+private const val PRIMARY_FSR4_1_FULL_GPU = "fsr4_1_full_gpu"
 
 private val primaryBackendEntries = linkedMapOf(
     PRIMARY_OFF to "Off (Normal Device \u2014 No Spoof)",
@@ -29,7 +31,9 @@ private val primaryBackendEntries = linkedMapOf(
     PRIMARY_FSR3_GPU to "FSR 3.1 (GPU \u2022 Safe Default)",
     PRIMARY_SGSR2_GPU to "Snapdragon GSR 2 (Adreno GPU \u2022 Fastest)",
     PRIMARY_FSR4_1_LITE_NPU to "FSR 4.1.2 Lite (Hexagon NPU)",
-    PRIMARY_FSR4_1_LITE_GPU to "FSR 4.1.2 Lite (Adreno GPU)"
+    PRIMARY_FSR4_1_LITE_GPU to "FSR 4.1.2 Lite (Adreno GPU)",
+    PRIMARY_FSR4_1_FULL_NPU to "FSR 4.1.1 Full (Hexagon NPU \u2022 Best Quality)",
+    PRIMARY_FSR4_1_FULL_GPU to "FSR 4.1.1 Full (Adreno GPU \u2022 Optimized)"
 )
 
 private val npuSyncEntries = linkedMapOf(
@@ -60,11 +64,13 @@ private fun toPrimaryId(normMode: String, normBackend: String): String {
         Fsr4NpuManager.BACKEND_SGSR2_GPU -> PRIMARY_SGSR2_GPU
         Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU -> PRIMARY_FSR4_1_LITE_NPU
         Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU -> PRIMARY_FSR4_1_LITE_GPU
+        Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU -> PRIMARY_FSR4_1_FULL_NPU
+        Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU -> PRIMARY_FSR4_1_FULL_GPU
         else -> PRIMARY_AUTO
     }
 }
 
-/** Shared NeuralScale Upscaler settings card (Automatic + 4 manual modes). */
+/** Shared NeuralScale Upscaler settings card (Automatic + 6 manual modes). */
 @Composable
 fun Fsr4NpuSettingsCard(
     mode: String,
@@ -96,13 +102,17 @@ fun Fsr4NpuSettingsCard(
             "Normal device mode \u2014 upscaler bridge disabled, no GPU spoofing, and original Wine prefix restored."
         isAuto ->
             if (hasNpuHw)
-                "Smart Automatic (Hexagon NPU detected): picks the best mode for FPS, wattage & FPS cap over 30-second averages with loop-proof failure blacklisting."
+                "Smart Automatic (Hexagon NPU detected): starts on FSR 4.1.1 Full NPU (Sync when capped, Async uncapped) and adapts over 30-second averages across Full NPU, Lite NPU, FSR 3.1, and SGSR 2 with loop-proof blacklisting."
             else
-                "Smart Automatic (GPU-only device): starts safely on FSR 3.1 GPU and adapts over 30-second averages between FSR 3.1, Snapdragon GSR 2, and FSR 4.1.2 Lite GPU."
+                "Smart Automatic (GPU-only device): never enables NPU; starts safely on FSR 3.1 GPU and adapts over 30-second averages across SGSR 2, FSR 3.1, Lite GPU, and Full GPU."
         normBackend == Fsr4NpuManager.BACKEND_FSR3_GPU ->
             "AMD FSR 3.1 temporal upscaling directly on Adreno GPU (0 NPU W, zero handoff latency, RDR2 DLSS exposure/reactive/subrect fixed)."
         normBackend == Fsr4NpuManager.BACKEND_SGSR2_GPU ->
             "Qualcomm Snapdragon Game Super Resolution 2 (3-pass CS) on Adreno GPU \u2014 packed 32-bit YCoCg bandwidth, lowest GPU frame time."
+        normBackend == Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU ->
+            "Genuine 12-block AMD FSR 4.1.1 Full INT8 on Hexagon HTP NPU \u2014 zero-copy AHB native S8 graph, only 2\u20133 GPU passes (~8\u201310 ms saved vs Full GPU), inter-frame micro-sleep, direct output write."
+        normBackend == Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU ->
+            "Genuine 28-pass AMD FSR 4.1.1 Full INT8 on Adreno GPU DP4a \u2014 highest fidelity GPU fallback with Tier 1 direct output write and conditional SPD skip."
         normBackend == Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU ->
             "AMD FSR 4.1.2 Lite INT8 on Hexagon HTP NPU \u2014 zero-copy AHB native S8 graph, inter-frame micro-sleep, direct output write."
         else ->
@@ -137,7 +147,9 @@ fun Fsr4NpuSettingsCard(
                         PRIMARY_FSR3_GPU -> Fsr4NpuManager.BACKEND_FSR3_GPU
                         PRIMARY_SGSR2_GPU -> Fsr4NpuManager.BACKEND_SGSR2_GPU
                         PRIMARY_FSR4_1_LITE_NPU -> Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU
-                        else -> Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU
+                        PRIMARY_FSR4_1_LITE_GPU -> Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU
+                        PRIMARY_FSR4_1_FULL_NPU -> Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU
+                        else -> Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU
                     }
                     onEngineChanged(newBackend)
                 }

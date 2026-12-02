@@ -49,6 +49,8 @@ public final class Fsr4NpuManager {
     public static final String BACKEND_SGSR2_GPU       = "sgsr2_gpu";
     public static final String BACKEND_FSR4_1_LITE_NPU = "fsr4_1_lite_npu";
     public static final String BACKEND_FSR4_1_LITE_GPU = "fsr4_1_lite_gpu";
+    public static final String BACKEND_FSR4_1_FULL_NPU = "fsr4_1_full_npu";
+    public static final String BACKEND_FSR4_1_FULL_GPU = "fsr4_1_full_gpu";
 
     // Legacy aliases
     public static final String ENGINE_FSR4_NPU = BACKEND_FSR4_1_LITE_NPU;
@@ -58,7 +60,7 @@ public final class Fsr4NpuManager {
     public static final String SYNC_SYNC  = "sync";
     public static final int DEFAULT_SHARPNESS_PCT = 55;
 
-    private static final String SHADER_PACK_VERSION = "v9_neuralscale_auto";
+    private static final String SHADER_PACK_VERSION = "v10_neuralscale_411full_npu";
 
     public static final String LAYER_NAME = "VK_LAYER_WINLATOR_fsr4_npu";
     public static final String LAYER_SO   = "libVkLayer_winlator_fsr4_npu.so";
@@ -189,6 +191,15 @@ public final class Fsr4NpuManager {
         files.add("fsr412_lite/weights.bin");
         files.add("fsr412_lite/fsr412_lite_zc_s8.wpack");
         files.add("fsr412_lite/fsr412_lite_zc_i8.wpack");
+        // Genuine AMD FSR 4.1.1 Full INT8 (12-block Zero-Copy AHB Hexagon HTP NPU + Optimized GPU DP4a)
+        for (String preset : new String[] { "performance", "quality" }) {
+            for (int i = 0; i <= 27; i++) {
+                files.add(String.format(java.util.Locale.ENGLISH, "fsr411_full/%s/pass-%02d.spv", preset, i));
+            }
+            files.add("fsr411_full/" + preset + "/initializers.bin");
+        }
+        files.add("fsr411_full/performance/fsr411_full_zc_s8.wpack");
+        files.add("fsr411_full/performance/fsr411_full_zc_i8.wpack");
         // Optional user-supplied QNN HTP runtime overrides
         files.add("adsp/libQnnHtpV81.so");
         files.add("adsp/libQairtHtpV81Skel.so");
@@ -256,10 +267,16 @@ public final class Fsr4NpuManager {
             case "snapdragon":
             case "gsr2":
                 return BACKEND_SGSR2_GPU;
+            case BACKEND_FSR4_1_FULL_NPU:
+            case "fsr411_full_npu":
+            case "411_full_npu":
+                return BACKEND_FSR4_1_FULL_NPU;
+            case BACKEND_FSR4_1_FULL_GPU:
+            case "fsr411_full_gpu":
+            case "411_full_gpu":
+                return BACKEND_FSR4_1_FULL_GPU;
             case BACKEND_FSR4_1_LITE_NPU:
             case "fsr412_lite_npu":
-            case "fsr4_1_full_npu":
-            case "fsr411_full_npu":
             case "fsr4_0_npu":
             case "fsr4":
             case "fsr4_npu":
@@ -267,8 +284,6 @@ public final class Fsr4NpuManager {
                 return BACKEND_FSR4_1_LITE_NPU;
             case BACKEND_FSR4_1_LITE_GPU:
             case "fsr412_lite_gpu":
-            case "fsr4_1_full_gpu":
-            case "fsr411_full_gpu":
                 return BACKEND_FSR4_1_LITE_GPU;
             default:
                 return BACKEND_AUTO;
@@ -280,12 +295,14 @@ public final class Fsr4NpuManager {
     }
 
     public static boolean isNpuBackend(String backend) {
-        return BACKEND_FSR4_1_LITE_NPU.equals(normalizeEngine(backend));
+        String b = normalizeEngine(backend);
+        return BACKEND_FSR4_1_LITE_NPU.equals(b) || BACKEND_FSR4_1_FULL_NPU.equals(b);
     }
 
     public static boolean isFsr4Backend(String backend) {
         String b = normalizeEngine(backend);
-        return BACKEND_FSR4_1_LITE_NPU.equals(b) || BACKEND_FSR4_1_LITE_GPU.equals(b);
+        return BACKEND_FSR4_1_LITE_NPU.equals(b) || BACKEND_FSR4_1_LITE_GPU.equals(b)
+                || BACKEND_FSR4_1_FULL_NPU.equals(b) || BACKEND_FSR4_1_FULL_GPU.equals(b);
     }
 
     public static boolean hasSupportedHexagonNpu() {
@@ -313,6 +330,8 @@ public final class Fsr4NpuManager {
             case BACKEND_SGSR2_GPU:       return "SGSR2-Adreno";
             case BACKEND_FSR4_1_LITE_NPU: return "FSR4.1-Lite-NPU";
             case BACKEND_FSR4_1_LITE_GPU: return "FSR4.1-Lite-GPU";
+            case BACKEND_FSR4_1_FULL_NPU: return "FSR4.1-Full-NPU";
+            case BACKEND_FSR4_1_FULL_GPU: return "FSR4.1-Full-GPU";
             default:                      return "Auto";
         }
     }
@@ -324,6 +343,8 @@ public final class Fsr4NpuManager {
             case BACKEND_SGSR2_GPU:       return "Snapdragon GSR 2 (GPU)";
             case BACKEND_FSR4_1_LITE_NPU: return "FSR 4.1.2 Lite (NPU)";
             case BACKEND_FSR4_1_LITE_GPU: return "FSR 4.1.2 Lite (GPU)";
+            case BACKEND_FSR4_1_FULL_NPU: return "FSR 4.1.1 Full (NPU)";
+            case BACKEND_FSR4_1_FULL_GPU: return "FSR 4.1.1 Full (GPU)";
             default:                      return "Automatic (Smart)";
         }
     }

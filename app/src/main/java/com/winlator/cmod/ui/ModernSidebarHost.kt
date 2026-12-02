@@ -389,8 +389,12 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
             com.winlator.cmod.core.Fsr4NpuManager.BACKEND_SGSR2_GPU to "Snapdragon GSR 2"
         ),
         listOf(
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU to "FSR 4.1 Lite NPU",
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU to "FSR 4.1 Lite GPU"
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU to "4.1 Lite NPU",
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU to "4.1 Lite GPU"
+        ),
+        listOf(
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU to "4.1 Full NPU",
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU to "4.1 Full GPU"
         )
     )
 
