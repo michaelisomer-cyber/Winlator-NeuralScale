@@ -464,21 +464,29 @@ void NativeScreen::Present(sp<PresentTicket> ticket) {
     }
     if (limit > 0) {
         const auto now = std::chrono::steady_clock::now();
+        const auto period = std::chrono::nanoseconds(1000000000LL / limit);
         auto& deadline = limiterDeadlines[ticket->window];
-        deadline = std::max(deadline, now) + std::chrono::nanoseconds(1000000000LL / limit);
+        if (deadline < now) {
+            deadline = now + period;
+        } else {
+            // Cap lookahead to <= 1.5x period so swapchains never pile up 3-4 queued frames.
+            const auto maxAhead = now + period + (period / 2);
+            deadline = std::min(deadline + period, maxAhead);
+        }
         ticket->releaseAfter = deadline;
     }
     auto& selected = direct[ticket->window];
     auto previousDirect = std::exchange(selected, ticket);
     if (!PatchPresent(ticket, previousDirect)) PostInvalidate(ticket);
     // Match Java PresentExtension: acknowledge the scene update without waiting
-    // for Draw, Vulkan submission, presentation, or GPU completion. Only an
-    // explicitly configured producer limiter may defer IDLE.
+    // for Draw, Vulkan submission, presentation, or GPU completion. When the X11
+    // producer limiter is active, defer BOTH Complete and Idle together until
+    // releaseAfter so FIFO swapchains never queue 3-4 frames ahead of display.
     if (limit == 0) {
         Complete(ticket, true);
-    } else {
-        Complete(ticket);
-        Idle(ticket);
+    } else if (PrepareIdle(ticket)) {
+        SendIdleEvent(ticket);
+        Complete(ticket, false);
     }
 }
 void NativeScreen::Subscribe(sp<Subscription> sub) {
@@ -606,8 +614,14 @@ void NativeScreen::FlushDeferredIdles() {
             next = std::min(next, ticket->releaseAfter);
             continue;
         }
-        FinishIdle(ticket);
-        SendIdleEvent(ticket);
+        if (!ticket->complete) {
+            // Release Idle + Complete together in one packet once the paced deadline arrives
+            // (or immediately when producerLimit switches back to 0).
+            Complete(ticket, true);
+        } else {
+            FinishIdle(ticket);
+            SendIdleEvent(ticket);
+        }
     }
     std::erase_if(deferredIdles, [](const auto& ticket) { return ticket->idle.load(); });
     nextIdleDeadline = next;

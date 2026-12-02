@@ -45,30 +45,27 @@ public final class Fsr4NpuManager {
     public static final String POWER_LOW      = "low";
 
     public static final String BACKEND_FSR3_GPU        = "fsr3_gpu";
-    public static final String BACKEND_XESS3_GPU       = "xess3_gpu";
-    public static final String BACKEND_FSR4_0_NPU      = "fsr4_0_npu";
+    public static final String BACKEND_SGSR2_GPU       = "sgsr2_gpu";
     public static final String BACKEND_FSR4_1_LITE_NPU = "fsr4_1_lite_npu";
-    public static final String BACKEND_FSR4_1_FULL_NPU = "fsr4_1_full_npu";
     public static final String BACKEND_FSR4_1_LITE_GPU = "fsr4_1_lite_gpu";
-    public static final String BACKEND_FSR4_1_FULL_GPU = "fsr4_1_full_gpu";
 
     // Legacy aliases
-    public static final String ENGINE_FSR4_NPU = BACKEND_FSR4_0_NPU;
+    public static final String ENGINE_FSR4_NPU = BACKEND_FSR4_1_LITE_NPU;
     public static final String ENGINE_FSR3_GPU = BACKEND_FSR3_GPU;
 
     public static final String SYNC_ASYNC = "async";
     public static final String SYNC_SYNC  = "sync";
     public static final int DEFAULT_SHARPNESS_PCT = 55;
 
-    private static final String SHADER_PACK_VERSION = "v4_fix_grey_412npu_flicker_xess3";
-    private static final long XESS_OFFICIAL_DLL_SIZE = 77795704L;
+    private static final String SHADER_PACK_VERSION = "v8_neuralscale_4modes";
 
     public static final String LAYER_NAME = "VK_LAYER_WINLATOR_fsr4_npu";
     public static final String LAYER_SO   = "libVkLayer_winlator_fsr4_npu.so";
     public static final String LAYER_JSON = "VK_LAYER_WINLATOR_fsr4_npu.json";
 
-    private static final String CTRL_FILE_NAME   = "winlator_fsr4_ctrl";
-    private static final String STATUS_FILE_NAME = "winlator_fsr4_status";
+    private static final String CTRL_FILE_NAME      = "winlator_fsr4_ctrl";
+    private static final String STATUS_FILE_NAME    = "winlator_fsr4_status";
+    private static final String PACER_HB_FILE_NAME  = "winlator_pacer_hb";
 
     private static final String[] XESS_FSR_BRIDGE_DLLS = {
         "libxess.dll",
@@ -91,13 +88,8 @@ public final class Fsr4NpuManager {
         "nvapi64.dll",
     };
 
-    private static final String[] XESS_OFFICIAL_DLLS = {
-        "wl_xess_official.dll",
-    };
-
     private static final String[] ALL_BRIDGE_DLLS = {
         "libxess.dll",
-        "wl_xess_official.dll",
         "ffx_fsr3upscaler_x64.dll",
         "ffx_fsr2_api_x64.dll",
         "amd_fidelityfx_vk.dll",
@@ -177,43 +169,26 @@ public final class Fsr4NpuManager {
     private static final String[] QNN_NPU_FILES;
     static {
         java.util.ArrayList<String> files = new java.util.ArrayList<>();
-        // Built-in self-contained AMD FSR 4.0.2 INT8 + GPU FSR 3.1 + QAIRT v2.48.40 HTP v81/v79 bundle
-        files.add("fsr4_v07_i8.wpack");
-        files.add("fsr4_builtin_pre.spv");
-        files.add("fsr4_builtin_post_a.spv");
-        files.add("fsr4_builtin_post_b.spv");
+        // AMD FSR 3.1 GPU shaders
         files.add("fsr3_prepare.spv");
         files.add("fsr3_accumulate.spv");
         files.add("fsr3_rcas.spv");
+        // Qualcomm Snapdragon Game Super Resolution 2 (3-pass Compute Shader)
+        files.add("sgsr2_convert.spv");
+        files.add("sgsr2_activate.spv");
+        files.add("sgsr2_upscale.spv");
+        // QAIRT Hexagon HTP v81/v79 DSP skeletons
         files.add("adsp/libQnnHtpV81Skel.so");
         files.add("adsp/libQnnHtpV79Skel.so");
-        // Genuine AMD FidelityFX SDK v2.4.0 FSR 4.1.2 Lite INT8 (Adreno Vulkan DP4a GPU + Hexagon HTP NPU)
+        // Genuine AMD FidelityFX SDK v2.4.0 FSR 4.1.2 Lite INT8 (Zero-Copy AHB Scratch + Hexagon HTP NPU & GPU DP4a)
         for (int i = 0; i <= 10; i++) {
             files.add(String.format(java.util.Locale.ENGLISH, "fsr412_lite/%04d.spv", i));
         }
         files.add("fsr412_lite/0013.spv");
-        files.add("fsr412_lite/lite_npu_pack.spv");
-        files.add("fsr412_lite/lite_npu_unpack.spv");
         files.add("fsr412_lite/weights.bin");
-        files.add("fsr412_lite/fsr412_lite_i8.wpack");
-        // Genuine AMD FSR 4.1.1 Full INT8 portable GPU DP4a (quality & performance, 28 passes each)
-        for (String preset : new String[] { "quality", "performance" }) {
-            for (int i = 0; i <= 27; i++) {
-                files.add(String.format(java.util.Locale.ENGLISH, "fsr411_full/%s/pass-%02d.spv", preset, i));
-            }
-            files.add("fsr411_full/" + preset + "/initializers.bin");
-        }
-        // Optional external BananaNative FSR 4.1.1 HTP v81 pack override
-        files.add("1080/performance/pass-00.spv");
-        files.add("1080/performance/pass-01-npu.spv");
-        files.add("1080/performance/pass-28.spv");
-        files.add("1080/performance/initializers.bin");
-        files.add("1080/ultraperf/pass-00.spv");
-        files.add("1080/ultraperf/pass-01-npu.spv");
-        files.add("1080/ultraperf/pass-28.spv");
-        files.add("1080/ultraperf/initializers.bin");
-        files.add("v81/nf4_k1h.bin");
-        files.add("v81/nf4up_k1h.bin");
+        files.add("fsr412_lite/fsr412_lite_zc_s8.wpack");
+        files.add("fsr412_lite/fsr412_lite_zc_i8.wpack");
+        // Optional user-supplied QNN HTP runtime overrides
         files.add("adsp/libQnnHtpV81.so");
         files.add("adsp/libQairtHtpV81Skel.so");
         files.add("adsp/libqnnhtpv81.cat");
@@ -248,15 +223,16 @@ public final class Fsr4NpuManager {
     }
 
     public static String normalizePower(String raw) {
-        if (raw == null) return POWER_TURBO;
+        if (raw == null) return POWER_BALANCED;
         String s = raw.trim().toLowerCase();
         switch (s) {
             case POWER_BURST:
+            case POWER_TURBO:
             case POWER_BALANCED:
             case POWER_LOW:
                 return s;
             default:
-                return POWER_TURBO;
+                return POWER_BALANCED;
         }
     }
 
@@ -267,54 +243,49 @@ public final class Fsr4NpuManager {
             case BACKEND_FSR3_GPU:
             case "fsr3":
             case "gpu":
-                return BACKEND_FSR3_GPU;
-            case BACKEND_XESS3_GPU:
+            case "xess3_gpu":
             case "xess3":
             case "xess":
-                return BACKEND_XESS3_GPU;
-            case BACKEND_FSR4_0_NPU:
+                return BACKEND_FSR3_GPU;
+            case BACKEND_SGSR2_GPU:
+            case "sgsr2":
+            case "snapdragon":
+            case "gsr2":
+                return BACKEND_SGSR2_GPU;
+            case BACKEND_FSR4_1_LITE_NPU:
+            case "fsr412_lite_npu":
+            case "fsr4_1_full_npu":
+            case "fsr411_full_npu":
+            case "fsr4_0_npu":
             case "fsr4":
             case "fsr4_npu":
             case "npu":
-                return BACKEND_FSR4_0_NPU;
-            case BACKEND_FSR4_1_LITE_NPU:
-            case "fsr412_lite_npu":
                 return BACKEND_FSR4_1_LITE_NPU;
-            case BACKEND_FSR4_1_FULL_NPU:
-            case "fsr411_full_npu":
-                return BACKEND_FSR4_1_FULL_NPU;
             case BACKEND_FSR4_1_LITE_GPU:
             case "fsr412_lite_gpu":
-                return BACKEND_FSR4_1_LITE_GPU;
-            case BACKEND_FSR4_1_FULL_GPU:
+            case "fsr4_1_full_gpu":
             case "fsr411_full_gpu":
-                return BACKEND_FSR4_1_FULL_GPU;
+                return BACKEND_FSR4_1_LITE_GPU;
             default:
                 return BACKEND_FSR4_1_LITE_GPU;
         }
     }
 
     public static boolean isNpuBackend(String backend) {
-        String b = normalizeEngine(backend);
-        return BACKEND_FSR4_0_NPU.equals(b)
-                || BACKEND_FSR4_1_LITE_NPU.equals(b)
-                || BACKEND_FSR4_1_FULL_NPU.equals(b);
+        return BACKEND_FSR4_1_LITE_NPU.equals(normalizeEngine(backend));
     }
 
     public static boolean isFsr4Backend(String backend) {
         String b = normalizeEngine(backend);
-        return !BACKEND_FSR3_GPU.equals(b) && !BACKEND_XESS3_GPU.equals(b);
+        return BACKEND_FSR4_1_LITE_NPU.equals(b) || BACKEND_FSR4_1_LITE_GPU.equals(b);
     }
 
     public static String backendDefaultTag(String backend) {
         switch (normalizeEngine(backend)) {
             case BACKEND_FSR3_GPU:        return "FSR3.1-GPU";
-            case BACKEND_XESS3_GPU:       return "XeSS3-DP4a";
-            case BACKEND_FSR4_0_NPU:      return "FSR4.0-NPU";
+            case BACKEND_SGSR2_GPU:       return "SGSR2-Adreno";
             case BACKEND_FSR4_1_LITE_NPU: return "FSR4.1-Lite-NPU";
-            case BACKEND_FSR4_1_FULL_NPU: return "FSR4.1-Full-NPU";
             case BACKEND_FSR4_1_LITE_GPU: return "FSR4.1-Lite-GPU";
-            case BACKEND_FSR4_1_FULL_GPU: return "FSR4.1-Full-GPU";
             default:                      return "FSR4.1-Lite-GPU";
         }
     }
@@ -322,13 +293,10 @@ public final class Fsr4NpuManager {
     public static String backendDisplayName(String backend) {
         switch (normalizeEngine(backend)) {
             case BACKEND_FSR3_GPU:        return "FSR 3.1 (GPU)";
-            case BACKEND_XESS3_GPU:       return "XeSS 3.0 DP4a (GPU)";
-            case BACKEND_FSR4_0_NPU:      return "FSR 4.0.2 INT8 (NPU)";
-            case BACKEND_FSR4_1_LITE_NPU: return "FSR 4.1.2 Lite INT8 (NPU)";
-            case BACKEND_FSR4_1_FULL_NPU: return "FSR 4.1.2 Full INT8 (NPU)";
-            case BACKEND_FSR4_1_LITE_GPU: return "FSR 4.1.2 Lite INT8 (GPU)";
-            case BACKEND_FSR4_1_FULL_GPU: return "FSR 4.1.2 Full INT8 (GPU)";
-            default:                      return "FSR 4.1.2 Lite INT8 (GPU)";
+            case BACKEND_SGSR2_GPU:       return "Snapdragon GSR 2 (GPU)";
+            case BACKEND_FSR4_1_LITE_NPU: return "FSR 4.1.2 Lite (NPU)";
+            case BACKEND_FSR4_1_LITE_GPU: return "FSR 4.1.2 Lite (GPU)";
+            default:                      return "FSR 4.1.2 Lite (GPU)";
         }
     }
 
@@ -355,7 +323,7 @@ public final class Fsr4NpuManager {
             String v = shortcut.getExtra("fsr4NpuPower", null);
             if (v != null && !v.isEmpty()) return normalizePower(v);
         }
-        return container != null ? normalizePower(container.getFsr4NpuPower()) : POWER_TURBO;
+        return container != null ? normalizePower(container.getFsr4NpuPower()) : POWER_BALANCED;
     }
 
     public static String resolveEngine(Container container, Shortcut shortcut) {
@@ -392,19 +360,56 @@ public final class Fsr4NpuManager {
         return new File(imageFs.getTmpDir(), STATUS_FILE_NAME);
     }
 
+    public static File getPacerHeartbeatFile(ImageFs imageFs) {
+        return new File(imageFs.getTmpDir(), PACER_HB_FILE_NAME);
+    }
+
+    public static boolean isVulkanPacerActive(ImageFs imageFs) {
+        if (imageFs == null) return false;
+        File hb = getPacerHeartbeatFile(imageFs);
+        if (!hb.isFile()) return false;
+        long ageMs = System.currentTimeMillis() - hb.lastModified();
+        return ageMs >= -2000L && ageMs <= 2500L;
+    }
+
+    public static int resolveFpsLimit(Container container, Shortcut shortcut) {
+        String savedLimit = "";
+        String oldPreset = "";
+        String oldEnabled = "";
+        if (shortcut != null) {
+            savedLimit = shortcut.getExtra("nativeFpsLimit", "");
+            oldPreset = shortcut.getExtra("graphicsFpsPreset", "");
+            oldEnabled = shortcut.getExtra("nativeFpsLimiterEnabled", "");
+            if (savedLimit.isEmpty() && oldPreset.isEmpty() && oldEnabled.isEmpty() && container != null) {
+                savedLimit = container.getExtra("nativeFpsLimit", "");
+                oldPreset = container.getExtra("graphicsFpsPreset", "");
+                oldEnabled = container.getExtra("nativeFpsLimiterEnabled", "");
+            }
+        } else if (container != null) {
+            savedLimit = container.getExtra("nativeFpsLimit", "");
+            oldPreset = container.getExtra("graphicsFpsPreset", "");
+            oldEnabled = container.getExtra("nativeFpsLimiterEnabled", "");
+        }
+        int limit = parsePositiveInt(savedLimit);
+        if (savedLimit.isEmpty() && !oldPreset.isEmpty()) {
+            int idx = parsePositiveInt(oldPreset);
+            int[] oldValues = {0, 30, 60, 90, 120};
+            limit = (idx >= 0 && idx < oldValues.length) ? oldValues[idx] : 0;
+        }
+        if ("0".equals(oldEnabled)) limit = 0;
+        return Math.max(0, Math.min(1000, limit));
+    }
+
     public static boolean hasNpuPackInstalled(Context context) {
         File dir = new File(context.getFilesDir(), "fsr4");
-        boolean hasBuiltin = new File(dir, "fsr4_v07_i8.wpack").isFile()
-                && new File(dir, "fsr4_builtin_pre.spv").isFile()
-                && new File(dir, "fsr4_builtin_post_a.spv").isFile()
-                && new File(dir, "fsr4_builtin_post_b.spv").isFile()
+        boolean hasWpack = new File(dir, "fsr412_lite/fsr412_lite_zc_s8.wpack").isFile()
+                || new File(dir, "fsr412_lite/fsr412_lite_zc_i8.wpack").isFile();
+        return hasWpack
+                && new File(dir, "fsr412_lite/0000.spv").isFile()
+                && new File(dir, "fsr412_lite/0009.spv").isFile()
+                && new File(dir, "fsr412_lite/0013.spv").isFile()
                 && (new File(dir, "adsp/libQnnHtpV81Skel.so").isFile()
                     || new File(dir, "adsp/libQnnHtpV79Skel.so").isFile());
-        if (hasBuiltin) return true;
-        return new File(dir, "v81/nf4_k1h.bin").isFile()
-                && new File(dir, "1080/performance/pass-00.spv").isFile()
-                && new File(dir, "1080/performance/pass-01-npu.spv").isFile()
-                && new File(dir, "1080/performance/pass-28.spv").isFile();
     }
 
     public static boolean isLiveEnabled(ImageFs imageFs) {
@@ -478,49 +483,84 @@ public final class Fsr4NpuManager {
         return pct;
     }
 
-    public static void writeLiveCtrl(ImageFs imageFs, boolean enabled, String backend, String npuSync, int sharpnessPct) {
+    public static int readLiveFpsLimit(ImageFs imageFs, int fallbackFps) {
+        int fps = Math.max(0, Math.min(1000, fallbackFps));
+        File f = getCtrlFile(imageFs);
+        if (!f.isFile()) return fps;
+        String txt = FileUtils.readString(f);
+        if (txt == null) return fps;
+        for (String line : txt.split("\n")) {
+            String s = line.trim().toLowerCase();
+            if (s.startsWith("fps_limit=")) {
+                try {
+                    fps = Math.max(0, Math.min(1000, Integer.parseInt(s.substring(10).trim())));
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        return fps;
+    }
+
+    public static void writeLiveCtrl(ImageFs imageFs, boolean enabled, String backend, String npuSync, int sharpnessPct, int fpsLimit) {
         File tmpDir = imageFs.getTmpDir();
         if (!tmpDir.exists()) tmpDir.mkdirs();
         String normB = normalizeEngine(backend);
         String normSync = normalizeNpuSync(npuSync);
         int normPct = normalizeSharpnessPct(sharpnessPct);
+        int normFps = Math.max(0, Math.min(1000, fpsLimit));
         String content = String.format(java.util.Locale.ENGLISH,
-                "enabled=%d\nbackend=%s\nengine=%s\nnpu_sync=%s\nsharpness=%.2f\n",
-                enabled ? 1 : 0, normB, normB, normSync, normPct / 100.0f);
+                "enabled=%d\nbackend=%s\nengine=%s\nnpu_sync=%s\nsharpness=%.2f\nfps_limit=%d\n",
+                enabled ? 1 : 0, normB, normB, normSync, normPct / 100.0f, normFps);
         FileUtils.writeString(getCtrlFile(imageFs), content);
+    }
+
+    public static void writeLiveCtrl(ImageFs imageFs, boolean enabled, String backend, String npuSync, int sharpnessPct) {
+        writeLiveCtrl(imageFs, enabled, backend, npuSync, sharpnessPct, readLiveFpsLimit(imageFs, 0));
     }
 
     public static void writeLiveCtrl(ImageFs imageFs, boolean enabled, String engine) {
         writeLiveCtrl(imageFs, enabled, engine,
                 readLiveNpuSync(imageFs, SYNC_ASYNC),
-                readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT));
+                readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT),
+                readLiveFpsLimit(imageFs, 0));
     }
 
     public static void setLiveEnabled(ImageFs imageFs, boolean enabled) {
         writeLiveCtrl(imageFs, enabled,
                 readLiveEngine(imageFs, BACKEND_FSR4_1_LITE_GPU),
                 readLiveNpuSync(imageFs, SYNC_ASYNC),
-                readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT));
+                readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT),
+                readLiveFpsLimit(imageFs, 0));
     }
 
     public static void setLiveEngine(ImageFs imageFs, String engine) {
         writeLiveCtrl(imageFs, isLiveEnabled(imageFs), engine,
                 readLiveNpuSync(imageFs, SYNC_ASYNC),
-                readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT));
+                readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT),
+                readLiveFpsLimit(imageFs, 0));
     }
 
     public static void setLiveNpuSync(ImageFs imageFs, String npuSync) {
         writeLiveCtrl(imageFs, isLiveEnabled(imageFs),
                 readLiveEngine(imageFs, BACKEND_FSR4_1_LITE_GPU),
                 npuSync,
-                readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT));
+                readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT),
+                readLiveFpsLimit(imageFs, 0));
     }
 
     public static void setLiveSharpnessPct(ImageFs imageFs, int sharpnessPct) {
         writeLiveCtrl(imageFs, isLiveEnabled(imageFs),
                 readLiveEngine(imageFs, BACKEND_FSR4_1_LITE_GPU),
                 readLiveNpuSync(imageFs, SYNC_ASYNC),
-                sharpnessPct);
+                sharpnessPct,
+                readLiveFpsLimit(imageFs, 0));
+    }
+
+    public static void setLiveFpsLimit(ImageFs imageFs, int fpsLimit) {
+        writeLiveCtrl(imageFs, isLiveEnabled(imageFs),
+                readLiveEngine(imageFs, BACKEND_FSR4_1_LITE_GPU),
+                readLiveNpuSync(imageFs, SYNC_ASYNC),
+                readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT),
+                fpsLimit);
     }
 
     public static LiveStatus readLiveStatus(Context context, ImageFs imageFs,
@@ -658,21 +698,39 @@ public final class Fsr4NpuManager {
     public static void prepareAndApply(Context context, ImageFs imageFs, Container container,
                                        Shortcut shortcut, EnvVars envVars) {
         String mode = resolveMode(container, shortcut);
+        int initialFpsLimit = resolveFpsLimit(container, shortcut);
         File statusFile = getStatusFile(imageFs);
         if (statusFile.exists()) statusFile.delete();
+        File pacerHbFile = getPacerHeartbeatFile(imageFs);
+        if (pacerHbFile.exists()) pacerHbFile.delete();
 
         File winePrefixDir = resolveWinePrefixDir(imageFs, container);
         File imageFsPrefix = new File(imageFs.getRootDir(), ImageFs.WINEPREFIX);
 
         if (MODE_OFF.equals(mode)) {
             removeLayerFromEnv(envVars, LAYER_NAME);
-            removeVulkanLayerManifests(imageFs);
-            envVars.put("WINLATOR_FSR4_DISABLE_LAYER", "1");
-            setLiveEnabled(imageFs, false);
             deleteRecursive(getBuiltinDir(imageFs));
             restoreNormalDevicePrefix(winePrefixDir);
             if (!imageFsPrefix.equals(winePrefixDir) && imageFsPrefix.isDirectory()) {
                 restoreNormalDevicePrefix(imageFsPrefix);
+            }
+            // Normal Device Mode (zero GPU spoof, zero bridge DLLs, zero registry changes),
+            // with our passive pacer-only Vulkan layer enabled so Reflex-style low-latency
+            // FPS limiting works even when upscalers are Off!
+            installVulkanLayer(context, imageFs);
+            writeLiveCtrl(imageFs, false, BACKEND_FSR3_GPU, SYNC_ASYNC, DEFAULT_SHARPNESS_PCT, initialFpsLimit);
+            envVars.remove("WINLATOR_FSR4_DISABLE_LAYER");
+            envVars.put("WINLATOR_FSR4_PACER_ONLY", "1");
+            envVars.put("WINLATOR_FPS_LIMIT", String.valueOf(initialFpsLimit));
+            envVars.put("WINLATOR_FSR4_CTRL_FILE", getCtrlFile(imageFs).getAbsolutePath());
+            envVars.put("WINLATOR_PACER_HB_FILE", pacerHbFile.getAbsolutePath());
+            File implicitDir = new File(imageFs.getShareDir(), "vulkan/implicit_layer.d");
+            appendColonEnv(envVars, "VK_ADD_IMPLICIT_LAYER_PATH", implicitDir.getAbsolutePath());
+            if (initialFpsLimit > 0) {
+                String dxvkCur = envVars.get("DXVK_CONFIG");
+                if (dxvkCur == null || !dxvkCur.contains("dxgi.maxFrameLatency")) {
+                    appendDxvkConfig(envVars, "dxgi.maxFrameLatency = 1");
+                }
             }
             return;
         }
@@ -684,8 +742,8 @@ public final class Fsr4NpuManager {
         File fsr4PrivateDir = new File(context.getFilesDir(), "fsr4");
         fsr4PrivateDir.mkdirs();
 
-        // Initialize live sidebar control file to ON with configured backend, sync mode, and RCAS sharpness
-        writeLiveCtrl(imageFs, true, engine, npuSync, sharpnessPct);
+        // Initialize live sidebar control file to ON with configured backend, sync mode, RCAS sharpness, and FPS limit
+        writeLiveCtrl(imageFs, true, engine, npuSync, sharpnessPct, initialFpsLimit);
 
         boolean wantDlss = usesNvidiaSpoof(mode);
         boolean wantRdna4 = MODE_NATIVE.equals(mode);
@@ -709,12 +767,13 @@ public final class Fsr4NpuManager {
         // 3. Sync proprietary QNN HTP v81 + FSR 4.1.1 assets (runtime external dir OR APK assets)
         int stagedCount = syncNpuAssets(context, fsr4PrivateDir);
         Log.i(TAG, "FSR 4 NPU mode=" + mode + " nvidiaSpoof=" + wantDlss + " power=" + power
-                + " dir=" + fsr4PrivateDir.getAbsolutePath() + " stagedAssets=" + stagedCount);
+                + " fpsLimit=" + initialFpsLimit + " dir=" + fsr4PrivateDir.getAbsolutePath() + " stagedAssets=" + stagedCount);
 
         // 4. Wire environment variables
         // Register ONLY via implicit_layer.d (and remove any explicit VK_INSTANCE_LAYERS duplicate)
         // so the Khronos Vulkan loader loads our layer cleanly ONCE without double-chaining!
         envVars.remove("WINLATOR_FSR4_DISABLE_LAYER");
+        envVars.remove("WINLATOR_FSR4_PACER_ONLY");
         removeLayerFromEnv(envVars, LAYER_NAME);
         File implicitDir = new File(imageFs.getShareDir(), "vulkan/implicit_layer.d");
         appendColonEnv(envVars, "VK_ADD_IMPLICIT_LAYER_PATH", implicitDir.getAbsolutePath());
@@ -726,8 +785,16 @@ public final class Fsr4NpuManager {
         envVars.put("WINLATOR_FSR4_NPU_SYNC", npuSync);
         envVars.put("WINLATOR_FSR4_SHARPNESS", String.format(java.util.Locale.ENGLISH, "%.2f", sharpnessPct / 100.0f));
         envVars.put("WINLATOR_FSR4_PRESET", MODE_ULTRAPERF.equals(mode) ? "ultraperf" : "auto");
+        envVars.put("WINLATOR_FPS_LIMIT", String.valueOf(initialFpsLimit));
         envVars.put("WINLATOR_FSR4_CTRL_FILE", getCtrlFile(imageFs).getAbsolutePath());
         envVars.put("WINLATOR_FSR4_STATUS_FILE", statusFile.getAbsolutePath());
+        envVars.put("WINLATOR_PACER_HB_FILE", pacerHbFile.getAbsolutePath());
+        if (initialFpsLimit > 0) {
+            String dxvkCur = envVars.get("DXVK_CONFIG");
+            if (dxvkCur == null || !dxvkCur.contains("dxgi.maxFrameLatency")) {
+                appendDxvkConfig(envVars, "dxgi.maxFrameLatency = 1");
+            }
+        }
 
         String nativeLibDir = context.getApplicationInfo().nativeLibraryDir;
         File jniDir = new File(fsr4PrivateDir, "jni/arm64-v8a");
@@ -826,7 +893,7 @@ public final class Fsr4NpuManager {
         //    override game-local copies without modifying game directories.
         //  - _nvngx/nvngx are passive bridges for OptiPatcher-unlocked games (e.g. RDR2).
         //  - nvapi64 is ONLY enabled when NVIDIA spoofing is explicitly turned ON.
-        String overrides = "libxess=b,n;wl_xess_official=n;ffx_fsr3upscaler_x64=b,n;ffx_fsr2_api_x64=b,n;"
+        String overrides = "libxess=b,n;ffx_fsr3upscaler_x64=b,n;ffx_fsr2_api_x64=b,n;"
                 + "amd_fidelityfx_vk=b,n;amd_fidelityfx_dx12=b,n;"
                 + "amd_fidelityfx_upscaler_vk=b,n;amd_fidelityfx_upscaler_dx12=b,n;"
                 + "amd_fidelityfx_loader_dx12=b,n;nvngx=n,b;_nvngx=n,b";
@@ -1053,13 +1120,9 @@ public final class Fsr4NpuManager {
             copyAssetIfPresent(am, "fsr4_bridge/" + dll, dst, buf);
         }
 
-        // Stage official Intel XeSS 3.0 SDK runtime once (skip rewrite if already intact to keep launch instant)
-        for (String dll : XESS_OFFICIAL_DLLS) {
-            File dst = new File(sys32, dll);
-            if (!dst.isFile() || dst.length() != XESS_OFFICIAL_DLL_SIZE) {
-                copyAssetIfPresent(am, "fsr4_bridge/" + dll, dst, buf);
-            }
-        }
+        // Clean up any legacy wl_xess_official.dll left over from older releases
+        File oldXess = new File(sys32, "wl_xess_official.dll");
+        if (oldXess.isFile()) oldXess.delete();
 
         if (includeNvidiaSpoofDlls) {
             for (String dll : NVIDIA_SPOOF_DLLS) {

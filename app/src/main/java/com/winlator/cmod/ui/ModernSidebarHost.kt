@@ -356,7 +356,6 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
     val launchUsesNv = com.winlator.cmod.core.Fsr4NpuManager.usesNvidiaSpoof(launchMode)
     val needsRestart = launchMode != savedMode
     val isNpuBackend = com.winlator.cmod.core.Fsr4NpuManager.isNpuBackend(status.engine)
-    val isXess3 = status.engine == com.winlator.cmod.core.Fsr4NpuManager.BACKEND_XESS3_GPU
     val isFallback = status.backendTag.contains("fallback", ignoreCase = true) ||
         status.backendTag.contains("warmup", ignoreCase = true)
 
@@ -384,13 +383,11 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
     val backendRows = listOf(
         listOf(
             com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR3_GPU to "FSR 3.1",
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_XESS3_GPU to "XeSS 3.0",
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_0_NPU to "4.0 NPU"
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_SGSR2_GPU to "Snapdragon GSR 2"
         ),
         listOf(
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU to "4.1 Lite GPU",
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU to "4.1 Full GPU",
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU to "4.1 Lite NPU"
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU to "FSR 4.1 Lite NPU",
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU to "FSR 4.1 Lite GPU"
         )
     )
 
@@ -433,13 +430,11 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
                 )
             }
 
-            // Live mid-game multi-backend switcher
+            // Live mid-game 4-mode switcher
             backendRows.forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     row.forEach { (id, label) ->
-                        val selected = status.engine == id ||
-                            (id == com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU &&
-                                status.engine == com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU)
+                        val selected = status.engine == id
                         FilterChip(
                             selected = selected,
                             onClick = {
@@ -478,8 +473,8 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
                 }
             }
 
-            // Live RCAS Sharpness slider (FSR 3.1 / FSR 4.0 / FSR 4.1)
-            if (sessionActive && !isXess3) {
+            // Live RCAS Sharpness slider (FSR 3.1 / Snapdragon GSR 2 / FSR 4.1.2 Lite)
+            if (sessionActive) {
                 var sharpUi by remember(status.sharpnessPct) { mutableFloatStateOf(status.sharpnessPct.toFloat()) }
                 Column(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

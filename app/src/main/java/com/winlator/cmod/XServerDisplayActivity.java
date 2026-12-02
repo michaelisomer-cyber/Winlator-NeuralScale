@@ -1064,6 +1064,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             winlatorLogcatLogger = null;
         }
         if (taskManagerSidebar != null) taskManagerSidebar.stop();
+        fpsHandoffHandler.removeCallbacks(fpsHandoffTick);
         if (ownsPrefixLease && environment == null && container != null) {
             com.winlator.cmod.core.ContainerSessionGate.stop(container.id);
             ownsPrefixLease = false;
@@ -1945,6 +1946,51 @@ public class XServerDisplayActivity extends AppCompatActivity {
         if (modernSidebar != null) modernSidebar.onRuntimeStatusChanged();
     }
 
+    private volatile int desiredFpsLimit = 0;
+    private final Handler fpsHandoffHandler = new Handler(Looper.getMainLooper());
+    private final Runnable fpsHandoffTick = new Runnable() {
+        @Override
+        public void run() {
+            syncFpsLimiterHandoff();
+            if (desiredFpsLimit > 0 && !isFinishing() && !isDestroyed()) {
+                fpsHandoffHandler.postDelayed(this, 500);
+            }
+        }
+    };
+
+    public void applyLiveFpsLimit(int fps) {
+        int clamped = Math.max(0, Math.min(1000, fps));
+        desiredFpsLimit = clamped;
+        ImageFs fs = imageFs != null ? imageFs : ImageFs.find(this);
+        com.winlator.cmod.core.Fsr4NpuManager.setLiveFpsLimit(fs, clamped);
+        syncFpsLimiterHandoff();
+        if (modernSidebar != null) modernSidebar.onRuntimeStatusChanged();
+        fpsHandoffHandler.removeCallbacks(fpsHandoffTick);
+        if (clamped > 0 && !isFinishing() && !isDestroyed()) {
+            fpsHandoffHandler.postDelayed(fpsHandoffTick, 500);
+        }
+    }
+
+    private void syncFpsLimiterHandoff() {
+        int target = desiredFpsLimit;
+        XServerRendererView renderer = xServerView;
+        if (renderer == null) return;
+        if (target <= 0) {
+            if (renderer.getFpsLimit() != 0) renderer.setFpsLimit(0);
+            return;
+        }
+        ImageFs fs = imageFs != null ? imageFs : ImageFs.find(this);
+        boolean vkPacerActive = com.winlator.cmod.core.Fsr4NpuManager.isVulkanPacerActive(fs);
+        // When a Vulkan/DX11/DX12 game is presenting through our Reflex-style Vulkan layer
+        // pacer, release X11 Present throttling (0) so X11 never stacks a 3-frame backlog
+        // or double-limits on top of the Vulkan pacer.
+        int x11Limit = vkPacerActive ? 0 : target;
+        if (renderer.getFpsLimit() != x11Limit) {
+            renderer.setFpsLimit(x11Limit);
+            if (modernSidebar != null) modernSidebar.onRuntimeStatusChanged();
+        }
+    }
+
     public void setFsr4LiveSharpnessPct(int pct) {
         int norm = com.winlator.cmod.core.Fsr4NpuManager.normalizeSharpnessPct(pct);
         ImageFs fs = imageFs != null ? imageFs : ImageFs.find(this);
@@ -1996,9 +2042,17 @@ public class XServerDisplayActivity extends AppCompatActivity {
             fsr4Text = "Standby (" + fsr4.backendTag + ")";
             fsr4State = "warning";
         }
+        int activeFpsCap = desiredFpsLimit;
+        ImageFs fsForPacer = imageFs != null ? imageFs : ImageFs.find(this);
+        boolean vkPacerOn = com.winlator.cmod.core.Fsr4NpuManager.isVulkanPacerActive(fsForPacer);
+        String pacerText = activeFpsCap <= 0
+                ? getString(R.string.ui_off)
+                : (vkPacerOn ? (activeFpsCap + " FPS • Reflex Vulkan (Low-Lat)") : (activeFpsCap + " FPS • X11"));
+        String pacerState = activeFpsCap <= 0 ? "off" : (vkPacerOn ? "active" : "warning");
         return new String[][] {
                 {getString(R.string.ui_renderer), xServerView == null ? getString(R.string.sidebar_starting) : renderer, xServerView == null ? "off" : "active"},
                 {"Upscaler", fsr4Text, fsr4State},
+                {"FPS Pacer", pacerText, pacerState},
                 {getString(R.string.sidebar_upscaler), !upscalerAvailable ? getString(R.string.sidebar_unavailable) : upscalerActive && mode != null ? getString(R.string.sidebar_1_s_active, mode.getSelectedItem()) : getString(R.string.ui_off), upscalerActive ? "active" : "off"},
                 {"FEXCore", !arm64ec ? getString(R.string.sidebar_not_applicable) : !fex ? getString(R.string.sidebar_off_1_s, emulator)
                         : (version == null ? "" : version + " ") + (detected ? getString(R.string.sidebar_active) : getString(R.string.sidebar_not_detected)), fex ? detected ? "active" : "warning" : "off"},
@@ -2583,16 +2637,14 @@ public class XServerDisplayActivity extends AppCompatActivity {
             if (savedFpsPos < 0 || savedFpsPos >= fpsLabels.length) savedFpsPos = 0;
             spNativeFPS.setSelection(savedFpsPos);
             int initialFpsLimit = savedFpsPos < fpsValues.length ? fpsValues[savedFpsPos] : 0;
-            if (vkRenderer != null) vkRenderer.setFpsLimit(initialFpsLimit);
-            if (nativeRenderer != null) nativeRenderer.setFpsLimit(initialFpsLimit);
+            applyLiveFpsLimit(initialFpsLimit);
             spNativeFPS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                 @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
                     if (llStandardOptions != null) llStandardOptions.setVisibility(isVulkanRenderer ? View.VISIBLE : View.GONE);
                     if (llFrameGenOptions != null)
                         llFrameGenOptions.setVisibility(isVulkanRenderer ? View.VISIBLE : View.GONE);
                     int fpsLimit = pos < fpsValues.length ? fpsValues[pos] : 0;
-                    if (vkRenderer != null) vkRenderer.setFpsLimit(fpsLimit);
-                    if (nativeRenderer != null) nativeRenderer.setFpsLimit(fpsLimit);
+                    applyLiveFpsLimit(fpsLimit);
                     saveSidebarGraphicsState();
                     if (!isVulkanRenderer && container != null) {
                         if (shortcut != null) {

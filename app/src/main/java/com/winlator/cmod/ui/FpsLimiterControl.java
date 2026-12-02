@@ -261,19 +261,23 @@ public class FpsLimiterControl extends LinearLayout {
             }
         }
 
-        XServerRendererView renderer = activity.getXServerView();
-        if (renderer != null) renderer.setFpsLimit(chosen);
+        activity.applyLiveFpsLimit(chosen);
     }
 
     private void applyCurrentLimit() {
         XServerDisplayActivity activity = findActivity();
-        if (activity != null && activity.getXServerView() != null) {
-            activity.getXServerView().setFpsLimit(getChosenLimit());
+        if (activity != null) {
+            activity.applyLiveFpsLimit(getChosenLimit());
         }
     }
 
     private void applyEffectiveLimit(XServerRendererView renderer) {
-        renderer.setFpsLimit(getChosenLimit());
+        XServerDisplayActivity activity = findActivity();
+        if (activity != null) {
+            activity.applyLiveFpsLimit(getChosenLimit());
+        } else {
+            renderer.setFpsLimit(getChosenLimit());
+        }
     }
 
     private int getChosenLimit() {

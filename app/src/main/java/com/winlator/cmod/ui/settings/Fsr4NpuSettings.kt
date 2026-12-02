@@ -18,36 +18,16 @@ import kotlin.math.roundToInt
 
 private const val PRIMARY_OFF = "off"
 private const val PRIMARY_FSR3_GPU = "fsr3_gpu"
-private const val PRIMARY_XESS3_GPU = "xess3_gpu"
-private const val PRIMARY_FSR4_0_NPU = "fsr4_0_npu"
-private const val PRIMARY_FSR4_1_NPU = "fsr4_1_npu"
-private const val PRIMARY_FSR4_1_GPU = "fsr4_1_gpu"
+private const val PRIMARY_SGSR2_GPU = "sgsr2_gpu"
+private const val PRIMARY_FSR4_1_LITE_NPU = "fsr4_1_lite_npu"
+private const val PRIMARY_FSR4_1_LITE_GPU = "fsr4_1_lite_gpu"
 
 private val primaryBackendEntries = linkedMapOf(
     PRIMARY_OFF to "Off (Normal Device \u2014 No Spoof)",
     PRIMARY_FSR3_GPU to "FSR 3.1 (GPU \u2022 Safe Default)",
-    PRIMARY_XESS3_GPU to "XeSS 3.0 DP4a (GPU \u2022 Official Intel SDK)",
-    PRIMARY_FSR4_0_NPU to "FSR 4.0.2 INT8 (Hexagon NPU)",
-    PRIMARY_FSR4_1_NPU to "FSR 4.1.2 INT8 (Hexagon NPU)",
-    PRIMARY_FSR4_1_GPU to "FSR 4.1.2 INT8 (Adreno GPU DP4a)"
-)
-
-private const val FSR4_VER_402 = "402"
-private const val FSR4_VER_412_LITE = "412_lite"
-private const val FSR4_VER_412_FULL = "412_full"
-
-private val fsr4VersionEntries = linkedMapOf(
-    FSR4_VER_402 to "FSR 4.0.2 (INT8)",
-    FSR4_VER_412_LITE to "FSR 4.1.2 Lite (Recommended for Mobile)",
-    FSR4_VER_412_FULL to "FSR 4.1.2 Full (28-Pass INT8)"
-)
-
-private const val TARGET_NPU = "npu"
-private const val TARGET_GPU = "gpu"
-
-private val fsr4TargetEntries = linkedMapOf(
-    TARGET_GPU to "Adreno GPU (Zero NPU Handoff / Low Latency)",
-    TARGET_NPU to "Hexagon HTP NPU (Offload GPU Power)"
+    PRIMARY_SGSR2_GPU to "Snapdragon GSR 2 (Adreno GPU \u2022 Fastest)",
+    PRIMARY_FSR4_1_LITE_NPU to "FSR 4.1.2 Lite (Hexagon NPU)",
+    PRIMARY_FSR4_1_LITE_GPU to "FSR 4.1.2 Lite (Adreno GPU)"
 )
 
 private val npuSyncEntries = linkedMapOf(
@@ -64,40 +44,24 @@ private val fsr4HookModeEntries = linkedMapOf(
 )
 
 private val fsr4PowerEntries = linkedMapOf(
-    Fsr4NpuManager.POWER_TURBO to "Turbo (Recommended)",
-    Fsr4NpuManager.POWER_BURST to "Burst (Max Clock)",
-    Fsr4NpuManager.POWER_BALANCED to "Balanced",
-    Fsr4NpuManager.POWER_LOW to "Low Power"
+    Fsr4NpuManager.POWER_BALANCED to "Balanced (Recommended \u2022 Micro-Sleep)",
+    Fsr4NpuManager.POWER_LOW to "Low Power (30 FPS \u2022 Coolest)",
+    Fsr4NpuManager.POWER_TURBO to "Turbo (Fast \u2022 Micro-Sleep)",
+    Fsr4NpuManager.POWER_BURST to "Burst (Max Clock \u2022 Pinned)"
 )
 
 private fun toPrimaryId(normMode: String, normBackend: String): String {
     if (normMode == Fsr4NpuManager.MODE_OFF) return PRIMARY_OFF
     return when (normBackend) {
         Fsr4NpuManager.BACKEND_FSR3_GPU -> PRIMARY_FSR3_GPU
-        Fsr4NpuManager.BACKEND_XESS3_GPU -> PRIMARY_XESS3_GPU
-        Fsr4NpuManager.BACKEND_FSR4_0_NPU -> PRIMARY_FSR4_0_NPU
-        Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU,
-        Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU -> PRIMARY_FSR4_1_NPU
-        Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU,
-        Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU -> PRIMARY_FSR4_1_GPU
-        else -> PRIMARY_FSR4_1_GPU
+        Fsr4NpuManager.BACKEND_SGSR2_GPU -> PRIMARY_SGSR2_GPU
+        Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU -> PRIMARY_FSR4_1_LITE_NPU
+        Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU -> PRIMARY_FSR4_1_LITE_GPU
+        else -> PRIMARY_FSR4_1_LITE_GPU
     }
 }
 
-private fun toFsr4Version(normBackend: String): String = when (normBackend) {
-    Fsr4NpuManager.BACKEND_FSR4_0_NPU -> FSR4_VER_402
-    Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU,
-    Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU -> FSR4_VER_412_FULL
-    else -> FSR4_VER_412_LITE
-}
-
-private fun combineFsr4Backend(version: String, target: String): String = when (version) {
-    FSR4_VER_402 -> if (target == TARGET_GPU) Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU else Fsr4NpuManager.BACKEND_FSR4_0_NPU
-    FSR4_VER_412_FULL -> if (target == TARGET_NPU) Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU else Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU
-    else -> if (target == TARGET_NPU) Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU else Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU
-}
-
-/** Shared Multi-Backend Upscaler settings card (FSR 3.1 / XeSS 3.0 DP4a / FSR 4.0.2 & 4.1.2 GPU+NPU). */
+/** Shared Multi-Backend Upscaler settings card (FSR 3.1 / Snapdragon GSR 2 / FSR 4.1.2 Lite NPU & GPU). */
 @Composable
 fun Fsr4NpuSettingsCard(
     mode: String,
@@ -119,34 +83,26 @@ fun Fsr4NpuSettingsCard(
 
     val primaryId = toPrimaryId(normMode, normBackend)
     val enabled = normMode != Fsr4NpuManager.MODE_OFF
-    val isFsr4 = Fsr4NpuManager.isFsr4Backend(normBackend)
     val isNpu = Fsr4NpuManager.isNpuBackend(normBackend)
-    val isXess3 = normBackend == Fsr4NpuManager.BACKEND_XESS3_GPU
     val nvidiaSpoofOn = Fsr4NpuManager.usesNvidiaSpoof(normMode)
 
     val description = when {
         !enabled ->
             "Normal device mode \u2014 upscaler bridge disabled, no GPU spoofing, and original Wine prefix restored."
-        isXess3 ->
-            "Official Intel XeSS 3.0 SDK DP4a on Adreno GPU (Vulkan & DX12). Falls back safely to FSR 3.1 GPU if unsupported."
         normBackend == Fsr4NpuManager.BACKEND_FSR3_GPU ->
-            "AMD FSR 3.1 temporal upscaling directly on Adreno GPU (0 NPU W, zero handoff latency)."
-        normBackend == Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU ->
-            "AMD FSR 4.1.2 Lite INT8 pure Vulkan DP4a compute on Adreno GPU \u2014 zero NPU handoff, classic descriptors."
-        normBackend == Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU ->
-            "AMD FSR 4.1.2 Full INT8 28-pass Vulkan DP4a on Adreno GPU (falls back to Lite GPU / FSR 3.1 if unsupported)."
+            "AMD FSR 3.1 temporal upscaling directly on Adreno GPU (0 NPU W, zero handoff latency, RDR2 DLSS exposure/reactive/subrect fixed)."
+        normBackend == Fsr4NpuManager.BACKEND_SGSR2_GPU ->
+            "Qualcomm Snapdragon Game Super Resolution 2 (3-pass CS) on Adreno GPU \u2014 packed 32-bit YCoCg bandwidth, lowest GPU frame time."
         normBackend == Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU ->
-            "AMD FSR 4.1.2 Lite INT8 on Hexagon HTP v81 NPU (on-device QNN compile, Sync or Async)."
-        normBackend == Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU ->
-            "AMD FSR 4.1.2 Full INT8 on Hexagon HTP v81 NPU (uses optional BananaNative v81 pack; falls back to Lite NPU)."
+            "AMD FSR 4.1.2 Lite INT8 on Hexagon HTP NPU \u2014 zero-copy AHB native S8 graph, inter-frame micro-sleep, direct output write."
         else ->
-            "AMD FSR 4.0.2 INT8 on Hexagon HTP v81 NPU with audited UV/MV/AA fixes (Sync or Async)."
+            "AMD FSR 4.1.2 Lite INT8 pure Vulkan DP4a compute on Adreno GPU \u2014 direct output write, SPD skip, native Adreno waves."
     }
 
     SettingsCard {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(
-                "Multi-Backend Upscaler (DLSS / XeSS / FSR)",
+                "NeuralScale Upscaler (DLSS / XeSS / FSR)",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
@@ -158,7 +114,7 @@ fun Fsr4NpuSettingsCard(
         }
         SettingsDivider()
         SettingMappedChoice(
-            label = "Upscaler Backend",
+            label = "Upscaler Mode",
             selectedId = primaryId,
             entries = primaryBackendEntries,
             onSelectedId = { chosen ->
@@ -168,16 +124,8 @@ fun Fsr4NpuSettingsCard(
                     if (!enabled) onModeChanged(Fsr4NpuManager.MODE_DLSS)
                     val newBackend = when (chosen) {
                         PRIMARY_FSR3_GPU -> Fsr4NpuManager.BACKEND_FSR3_GPU
-                        PRIMARY_XESS3_GPU -> Fsr4NpuManager.BACKEND_XESS3_GPU
-                        PRIMARY_FSR4_0_NPU -> Fsr4NpuManager.BACKEND_FSR4_0_NPU
-                        PRIMARY_FSR4_1_NPU ->
-                            if (normBackend == Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU)
-                                Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU
-                            else Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU
-                        PRIMARY_FSR4_1_GPU ->
-                            if (normBackend == Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU)
-                                Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU
-                            else Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU
+                        PRIMARY_SGSR2_GPU -> Fsr4NpuManager.BACKEND_SGSR2_GPU
+                        PRIMARY_FSR4_1_LITE_NPU -> Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU
                         else -> Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU
                     }
                     onEngineChanged(newBackend)
@@ -185,24 +133,6 @@ fun Fsr4NpuSettingsCard(
             }
         )
         if (enabled) {
-            if (isFsr4) {
-                val curVer = toFsr4Version(normBackend)
-                val curTarget = if (isNpu) TARGET_NPU else TARGET_GPU
-                SettingsDivider()
-                SettingMappedChoice(
-                    label = "FSR 4 Model Version",
-                    selectedId = curVer,
-                    entries = fsr4VersionEntries,
-                    onSelectedId = { v -> onEngineChanged(combineFsr4Backend(v, curTarget)) }
-                )
-                SettingsDivider()
-                SettingMappedChoice(
-                    label = "FSR 4 Execution Target",
-                    selectedId = curTarget,
-                    entries = fsr4TargetEntries,
-                    onSelectedId = { t -> onEngineChanged(combineFsr4Backend(curVer, t)) }
-                )
-            }
             if (isNpu) {
                 SettingsDivider()
                 SettingMappedChoice(
@@ -219,31 +149,29 @@ fun Fsr4NpuSettingsCard(
                     onSelectedId = { onPowerChanged(Fsr4NpuManager.normalizePower(it)) }
                 )
             }
-            if (!isXess3) {
-                SettingsDivider()
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "RCAS Sharpness",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            if (normSharp == 0) "Off" else "$normSharp%",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Slider(
-                        value = normSharp.toFloat(),
-                        onValueChange = { onSharpnessChanged(it.roundToInt().coerceIn(0, 100)) },
-                        valueRange = 0f..100f
+            SettingsDivider()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "RCAS Sharpness",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        if (normSharp == 0) "Off" else "$normSharp%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
+                Slider(
+                    value = normSharp.toFloat(),
+                    onValueChange = { onSharpnessChanged(it.roundToInt().coerceIn(0, 100)) },
+                    valueRange = 0f..100f
+                )
             }
             SettingsDivider()
             SettingMappedChoice(

@@ -120,8 +120,8 @@ public class PresentExtension implements Extension, XResourceManager.OnResourceL
         }
     }
 
-    private void scheduleIdleNotify(Window window, Pixmap pixmap, int serial,
-                                    int idleFence, int targetFps) {
+    private void schedulePacedNotify(Window window, Pixmap pixmap, int serial,
+                                     int idleFence, int targetFps) {
         final long frameDurationNs = 1_000_000_000L / targetFps;
         final long now = System.nanoTime();
         final long deadline;
@@ -130,8 +130,14 @@ public class PresentExtension implements Extension, XResourceManager.OnResourceL
         synchronized (limiterLock) {
             if (limiterDeadlines == null) limiterDeadlines = new HashMap<>();
             Long previous = limiterDeadlines.get(window.id);
-            deadline = previous == null || previous < now
-                    ? now + frameDurationNs : previous + frameDurationNs;
+            if (previous == null || previous < now) {
+                deadline = now + frameDurationNs;
+            } else {
+                // Cap deadline lookahead to <= 1.5x frameDuration so swapchains never stack
+                // a 3-4 frame (100+ ms) latency backlog in limiterDeadlines.
+                long maxAhead = now + frameDurationNs + (frameDurationNs >>> 1);
+                deadline = Math.min(previous + frameDurationNs, maxAhead);
+            }
             limiterDeadlines.put(window.id, deadline);
 
             if (limiterExecutor == null) {
@@ -146,8 +152,14 @@ public class PresentExtension implements Extension, XResourceManager.OnResourceL
             executor = limiterExecutor;
         }
 
-        executor.schedule(() -> sendIdleNotify(window, pixmap, serial, idleFence),
-                Math.max(0L, deadline - now), TimeUnit.NANOSECONDS);
+        // Defer BOTH IdleNotify and CompleteNotify together until the paced deadline so
+        // FIFO swapchains stop pumping extra frames ahead of display.
+        executor.schedule(() -> {
+            long ust = System.nanoTime() / 1000;
+            long msc = ust / Math.max(1L, 1_000_000L / targetFps);
+            sendIdleNotify(window, pixmap, serial, idleFence);
+            sendCompleteNotify(window, serial, Kind.PIXMAP, Mode.COPY, ust, msc);
+        }, Math.max(0L, deadline - now), TimeUnit.NANOSECONDS);
     }
 
     private static void queryVersion(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
@@ -186,6 +198,9 @@ public class PresentExtension implements Extension, XResourceManager.OnResourceL
         if (targetFps > 1000) targetFps = 1000;
 
         if (targetFps <= 0) {
+            synchronized (limiterLock) {
+                if (limiterDeadlines != null) limiterDeadlines.remove(window.id);
+            }
             long ust = System.nanoTime() / 1000;
             long msc = ust / FAKE_INTERVAL;
 
@@ -195,12 +210,8 @@ public class PresentExtension implements Extension, XResourceManager.OnResourceL
             return;
         }
 
-        long ust = System.nanoTime() / 1000;
-        long msc = ust / (1_000_000L / targetFps);
-
         pixmap.drawable.updateDirect();
-        sendCompleteNotify(window, serial, Kind.PIXMAP, Mode.COPY, ust, msc);
-        scheduleIdleNotify(window, pixmap, serial, idleFence, targetFps);
+        schedulePacedNotify(window, pixmap, serial, idleFence, targetFps);
     }
 
     private void selectInput(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
