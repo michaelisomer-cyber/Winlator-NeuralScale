@@ -416,14 +416,14 @@ static int apply_power_profile(qnn_rt *rt, const char *mode) {
     rt->has_power_id = 1;
 
     // Gaming-aware Hexagon HTP power profiles:
-    //  - low      : micro-sleep ON (sleepDisable=0), 200 us latency, 0 us RPC poll, SVS2 min -> SVS target (coolest for 30 FPS)
-    //  - balanced : micro-sleep ON (sleepDisable=0), 100 us latency, 0 us RPC poll, PERF @ NOM target (fast ~2 ms + idle sleep)
-    //  - turbo    : micro-sleep ON (sleepDisable=0), 100 us latency, 1000 us poll,  PERF @ TURBO target (fast + idle sleep)
-    //  - burst    : pinned awake  (sleepDisable=1),  100 us latency, 9999 us poll,  PERF @ MAX target (benchmark mode)
+    //  - low      : micro-sleep ON (sleepDisable=0), 200 us latency,   0 us RPC poll, SVS2 min -> SVS target (coolest for 30 FPS)
+    //  - balanced : micro-sleep ON (sleepDisable=0), 100 us latency, 250 us RPC poll, PERF @ NOM target (crisp wakeup + idle sleep)
+    //  - turbo    : micro-sleep ON (sleepDisable=0), 100 us latency, 1000 us poll,    PERF @ TURBO target (fast + idle sleep)
+    //  - burst    : pinned awake  (sleepDisable=1),  100 us latency, 9999 us poll,    PERF @ MAX target (benchmark mode)
     uint32_t dcvs_mode     = QNN_HTP_POWERMODE_PERF;
     uint32_t sleep_disable = 0u;
     uint32_t sleep_lat_us  = 100u;
-    uint32_t rpc_poll_us   = 0u;
+    uint32_t rpc_poll_us   = 250u;
     uint32_t min_corner    = QNN_HTP_VCORNER_SVS2;
     uint32_t tgt_corner    = QNN_HTP_VCORNER_NOM;
     uint32_t hmx_min       = QNN_HTP_EXP_VCORNER_LOW_SVS;
@@ -1507,12 +1507,17 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
                                          ahb_bytes, in_offs, out_offs);
 }
 
-int wl_fsr4_qnn_exec_offsets(wl_fsr4_qnn *q, int slot,
-                             uint64_t in_off, uint32_t in_bytes,
-                             uint64_t out_off, uint32_t out_bytes,
-                             double *out_ms) {
+int wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot,
+                                uint64_t in_off, uint32_t in_bytes,
+                                uint64_t out_off, uint32_t out_bytes,
+                                int zero_copy, double *out_ms) {
     if (!q || (slot != 0 && slot != 1)) return 0;
-    civac_range(q->buf.mapped + in_off, in_bytes, q->dline);
+    // Only clean/invalidate CPU cache when CPU actually touched the buffer (staging memcpy mode).
+    // In true GPU<->AHB<->Hexagon zero-copy mode, CPU never reads/writes mapped memory after init,
+    // so skipping 16.7 MB of dc civac saves ~0.3-0.6 ms off Sync GPU wait + CPU cycles!
+    if (!zero_copy) {
+        civac_range(q->buf.mapped + in_off, in_bytes, q->dline);
+    }
 
     pthread_mutex_lock(&g_rt_mu);
     qnn_graph *p = &q->presets[0];
@@ -1525,13 +1530,22 @@ int wl_fsr4_qnn_exec_offsets(wl_fsr4_qnn *q, int slot,
     double dt = mono_ms() - t0;
     pthread_mutex_unlock(&g_rt_mu);
 
-    civac_range(q->buf.mapped + out_off, out_bytes, q->dline);
+    if (!zero_copy) {
+        civac_range(q->buf.mapped + out_off, out_bytes, q->dline);
+    }
     if (out_ms) *out_ms = dt;
     if (qe != QNN_SUCCESS_CODE) {
         F4_LOGE("QnnGraph_execute(offsets) failed rc=0x%llx", (unsigned long long)qe);
         return 0;
     }
     return 1;
+}
+
+int wl_fsr4_qnn_exec_offsets(wl_fsr4_qnn *q, int slot,
+                             uint64_t in_off, uint32_t in_bytes,
+                             uint64_t out_off, uint32_t out_bytes,
+                             double *out_ms) {
+    return wl_fsr4_qnn_exec_offsets_zc(q, slot, in_off, in_bytes, out_off, out_bytes, 0, out_ms);
 }
 
 int wl_fsr4_qnn_exec_custom(wl_fsr4_qnn *q, int slot, uint32_t in_bytes, uint32_t out_bytes, double *out_ms) {

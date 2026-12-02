@@ -170,6 +170,8 @@ typedef struct {
 
     WlVkDispatch disp;
     WlFsr4Pipeline *pipe;
+    int has_supported_npu;
+    int64_t last_present_ns;
     WlGpuTimer xess_timer;
     uint32_t xess_timer_slot;
 
@@ -186,6 +188,31 @@ static DevCtx *g_devs[MAX_DEVICES];
 static char g_real_gpu_name[128] = "Unknown";
 static volatile int g_rdr2_patched = 0; /* 0=not rdr2, 1=partial, 2=full */
 static volatile int g_rdr2_scan_done = 0;
+
+static int detect_supported_npu(const char *gpu_name) {
+    // Supported out-of-the-box Hexagon HTP NPU devices:
+    //   - Snapdragon 8 Elite Gen 5 (Adreno 840 -> Hexagon HTP v81)
+    //   - Snapdragon 8 Elite       (Adreno 830 -> Hexagon HTP v79)
+    int is_elite_gpu = 0;
+    if (gpu_name && strcasestr(gpu_name, "adreno")) {
+        if (strstr(gpu_name, "840") || strstr(gpu_name, "830")) {
+            is_elite_gpu = 1;
+        }
+    }
+    if (!is_elite_gpu) return 0;
+
+    const char *dir = getenv("WINLATOR_FSR4_DIR");
+    if (!dir || !*dir) dir = getenv("DM_FSR4_DIR");
+    if (!dir || !*dir) dir = "/data/user/0/com.winlator.cmod/files/fsr4";
+    char p_skel81[640], p_skel79[640], p_wpk_s8[640], p_wpk_i8[640];
+    snprintf(p_skel81, sizeof p_skel81, "%s/adsp/libQnnHtpV81Skel.so", dir);
+    snprintf(p_skel79, sizeof p_skel79, "%s/adsp/libQnnHtpV79Skel.so", dir);
+    snprintf(p_wpk_s8, sizeof p_wpk_s8, "%s/fsr412_lite/fsr412_lite_zc_s8.wpack", dir);
+    snprintf(p_wpk_i8, sizeof p_wpk_i8, "%s/fsr412_lite/fsr412_lite_zc_i8.wpack", dir);
+    int has_skel = (access(p_skel81, R_OK) == 0 || access(p_skel79, R_OK) == 0);
+    int has_wpk  = (access(p_wpk_s8, R_OK) == 0 || access(p_wpk_i8, R_OK) == 0);
+    return (has_skel && has_wpk) ? 1 : 0;
+}
 
 static int has_external_banana_pack(void) {
     const char *dir = getenv("WINLATOR_FSR4_DIR");
@@ -424,27 +451,30 @@ static const char *quality_mode_name(uint32_t qm, uint32_t rw, uint32_t ow) {
 
 static const char *backend_id_str(int backend) {
     switch (backend) {
+        case WL_FSR_BACKEND_AUTO:            return "auto";
         case WL_FSR_BACKEND_FSR3_GPU:        return "fsr3_gpu";
         case WL_FSR_BACKEND_SGSR2_GPU:       return "sgsr2_gpu";
         case WL_FSR_BACKEND_FSR4_1_LITE_NPU: return "fsr4_1_lite_npu";
         case WL_FSR_BACKEND_FSR4_1_LITE_GPU: return "fsr4_1_lite_gpu";
-        default:                             return "fsr4_1_lite_gpu";
+        default:                             return "auto";
     }
 }
 
 static const char *backend_default_tag(int backend) {
     switch (backend) {
+        case WL_FSR_BACKEND_AUTO:            return "Auto";
         case WL_FSR_BACKEND_FSR3_GPU:        return "FSR3.1-GPU";
         case WL_FSR_BACKEND_SGSR2_GPU:       return "SGSR2-Adreno";
         case WL_FSR_BACKEND_FSR4_1_LITE_NPU: return "FSR4.1-Lite-NPU";
         case WL_FSR_BACKEND_FSR4_1_LITE_GPU: return "FSR4.1-Lite-GPU";
-        default:                             return "FSR4.1-Lite-GPU";
+        default:                             return "Auto";
     }
 }
 
 static int parse_backend_str(const char *v) {
-    if (!v || !*v) return WL_FSR_BACKEND_FSR4_1_LITE_GPU;
+    if (!v || !*v) return WL_FSR_BACKEND_AUTO;
     while (*v == ' ' || *v == '\t') v++;
+    if (!strncmp(v, "auto", 4)) return WL_FSR_BACKEND_AUTO;
     if (!strncmp(v, "sgsr2", 5) || !strncmp(v, "snapdragon", 10) || !strncmp(v, "gsr2", 4))
         return WL_FSR_BACKEND_SGSR2_GPU;
     if (!strncmp(v, "fsr4_1_lite_gpu", 15) || !strncmp(v, "fsr4_1_full_gpu", 15) ||
@@ -457,7 +487,7 @@ static int parse_backend_str(const char *v) {
         return WL_FSR_BACKEND_FSR4_1_LITE_NPU;
     if (!strncmp(v, "fsr3", 4) || !strncmp(v, "xess", 4) || !strncmp(v, "gpu", 3))
         return WL_FSR_BACKEND_FSR3_GPU;
-    return WL_FSR_BACKEND_FSR4_1_LITE_GPU;
+    return WL_FSR_BACKEND_AUTO;
 }
 
 typedef struct {
@@ -514,7 +544,7 @@ static void read_live_ctrl(LiveCtrlState *out) {
     if (cached.backend < 0) {
         const char *env_b = getenv("WINLATOR_FSR4_BACKEND");
         if (!env_b || !*env_b) env_b = getenv("WINLATOR_FSR4_ENGINE");
-        cached.backend = (env_b && *env_b) ? parse_backend_str(env_b) : WL_FSR_BACKEND_FSR4_1_LITE_GPU;
+        cached.backend = (env_b && *env_b) ? parse_backend_str(env_b) : WL_FSR_BACKEND_AUTO;
         const char *env_sync = getenv("WINLATOR_FSR4_NPU_SYNC");
         cached.npu_sync = (env_sync && (!strcmp(env_sync, "sync") || !strcmp(env_sync, "1") || !strcmp(env_sync, "true"))) ? 1 : 0;
         const char *env_sh = getenv("WINLATOR_FSR4_SHARPNESS");
@@ -1326,6 +1356,7 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     #undef LOAD_V
 
     d->pipe = wl_fsr4_pipe_create(v);
+    d->has_supported_npu = detect_supported_npu(g_real_gpu_name);
     wl_gpu_timer_init(&d->xess_timer, v);
 
     pthread_mutex_lock(&g_mu);
@@ -1571,6 +1602,8 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
         dcfg.backend = live_ctrl.backend;
         dcfg.npu_sync = live_ctrl.npu_sync;
         dcfg.sharpness = live_ctrl.sharpness;
+        dcfg.fps_limit = live_ctrl.fps_limit;
+        dcfg.has_supported_npu = d->has_supported_npu;
         if (frame.flags & WLFSR4_FLAG_XESS_FALLBACK) {
             dcfg.backend = WL_FSR_BACKEND_FSR3_GPU;
         }
@@ -1644,6 +1677,16 @@ static VkResult VKAPI_CALL hook_vkQueuePresentKHR(VkQueue queue, const VkPresent
 
     if (!d || (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)) {
         return res;
+    }
+
+    // Feed real presented frame interval to Smart Automatic mode (30s rolling FPS window)
+    {
+        int64_t pres_now = monotonic_now_ns();
+        int64_t prev_pres = d->last_present_ns;
+        d->last_present_ns = pres_now;
+        if (prev_pres > 0 && d->pipe) {
+            wl_fsr4_pipe_record_present(d->pipe, pres_now - prev_pres);
+        }
     }
 
     LiveCtrlState ctrl;

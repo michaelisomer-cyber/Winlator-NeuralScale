@@ -17,6 +17,7 @@ import com.winlator.cmod.core.Fsr4NpuManager
 import kotlin.math.roundToInt
 
 private const val PRIMARY_OFF = "off"
+private const val PRIMARY_AUTO = "auto"
 private const val PRIMARY_FSR3_GPU = "fsr3_gpu"
 private const val PRIMARY_SGSR2_GPU = "sgsr2_gpu"
 private const val PRIMARY_FSR4_1_LITE_NPU = "fsr4_1_lite_npu"
@@ -24,6 +25,7 @@ private const val PRIMARY_FSR4_1_LITE_GPU = "fsr4_1_lite_gpu"
 
 private val primaryBackendEntries = linkedMapOf(
     PRIMARY_OFF to "Off (Normal Device \u2014 No Spoof)",
+    PRIMARY_AUTO to "Automatic (Smart \u2022 30s FPS/Power/Cap)",
     PRIMARY_FSR3_GPU to "FSR 3.1 (GPU \u2022 Safe Default)",
     PRIMARY_SGSR2_GPU to "Snapdragon GSR 2 (Adreno GPU \u2022 Fastest)",
     PRIMARY_FSR4_1_LITE_NPU to "FSR 4.1.2 Lite (Hexagon NPU)",
@@ -53,20 +55,21 @@ private val fsr4PowerEntries = linkedMapOf(
 private fun toPrimaryId(normMode: String, normBackend: String): String {
     if (normMode == Fsr4NpuManager.MODE_OFF) return PRIMARY_OFF
     return when (normBackend) {
+        Fsr4NpuManager.BACKEND_AUTO -> PRIMARY_AUTO
         Fsr4NpuManager.BACKEND_FSR3_GPU -> PRIMARY_FSR3_GPU
         Fsr4NpuManager.BACKEND_SGSR2_GPU -> PRIMARY_SGSR2_GPU
         Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU -> PRIMARY_FSR4_1_LITE_NPU
         Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU -> PRIMARY_FSR4_1_LITE_GPU
-        else -> PRIMARY_FSR4_1_LITE_GPU
+        else -> PRIMARY_AUTO
     }
 }
 
-/** Shared Multi-Backend Upscaler settings card (FSR 3.1 / Snapdragon GSR 2 / FSR 4.1.2 Lite NPU & GPU). */
+/** Shared NeuralScale Upscaler settings card (Automatic + 4 manual modes). */
 @Composable
 fun Fsr4NpuSettingsCard(
     mode: String,
     power: String,
-    engine: String = Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU,
+    engine: String = Fsr4NpuManager.BACKEND_AUTO,
     npuSync: String = Fsr4NpuManager.SYNC_ASYNC,
     sharpnessPct: Int = Fsr4NpuManager.DEFAULT_SHARPNESS_PCT,
     onModeChanged: (String) -> Unit,
@@ -83,12 +86,19 @@ fun Fsr4NpuSettingsCard(
 
     val primaryId = toPrimaryId(normMode, normBackend)
     val enabled = normMode != Fsr4NpuManager.MODE_OFF
+    val isAuto = Fsr4NpuManager.isAutoBackend(normBackend)
     val isNpu = Fsr4NpuManager.isNpuBackend(normBackend)
+    val hasNpuHw = Fsr4NpuManager.hasSupportedHexagonNpu()
     val nvidiaSpoofOn = Fsr4NpuManager.usesNvidiaSpoof(normMode)
 
     val description = when {
         !enabled ->
             "Normal device mode \u2014 upscaler bridge disabled, no GPU spoofing, and original Wine prefix restored."
+        isAuto ->
+            if (hasNpuHw)
+                "Smart Automatic (Hexagon NPU detected): picks the best mode for FPS, wattage & FPS cap over 30-second averages with loop-proof failure blacklisting."
+            else
+                "Smart Automatic (GPU-only device): starts safely on FSR 3.1 GPU and adapts over 30-second averages between FSR 3.1, Snapdragon GSR 2, and FSR 4.1.2 Lite GPU."
         normBackend == Fsr4NpuManager.BACKEND_FSR3_GPU ->
             "AMD FSR 3.1 temporal upscaling directly on Adreno GPU (0 NPU W, zero handoff latency, RDR2 DLSS exposure/reactive/subrect fixed)."
         normBackend == Fsr4NpuManager.BACKEND_SGSR2_GPU ->
@@ -123,6 +133,7 @@ fun Fsr4NpuSettingsCard(
                 } else {
                     if (!enabled) onModeChanged(Fsr4NpuManager.MODE_DLSS)
                     val newBackend = when (chosen) {
+                        PRIMARY_AUTO -> Fsr4NpuManager.BACKEND_AUTO
                         PRIMARY_FSR3_GPU -> Fsr4NpuManager.BACKEND_FSR3_GPU
                         PRIMARY_SGSR2_GPU -> Fsr4NpuManager.BACKEND_SGSR2_GPU
                         PRIMARY_FSR4_1_LITE_NPU -> Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU
@@ -141,6 +152,8 @@ fun Fsr4NpuSettingsCard(
                     entries = npuSyncEntries,
                     onSelectedId = { onNpuSyncChanged(Fsr4NpuManager.normalizeNpuSync(it)) }
                 )
+            }
+            if (isNpu || (isAuto && hasNpuHw)) {
                 SettingsDivider()
                 SettingMappedChoice(
                     label = "Hexagon NPU Power Profile",

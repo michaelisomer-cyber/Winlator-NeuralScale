@@ -63,6 +63,10 @@ int          wl_fsr4_qnn_exec_offsets(wl_fsr4_qnn *q, int slot,
                                       uint64_t in_off, uint32_t in_bytes,
                                       uint64_t out_off, uint32_t out_bytes,
                                       double *out_ms);
+int          wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot,
+                                         uint64_t in_off, uint32_t in_bytes,
+                                         uint64_t out_off, uint32_t out_bytes,
+                                         int zero_copy, double *out_ms);
 const char  *wl_fsr4_qnn_last_error(void);
 void         wl_fsr4_qnn_free(wl_fsr4_qnn *q);
 

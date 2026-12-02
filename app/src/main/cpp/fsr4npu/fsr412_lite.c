@@ -555,9 +555,10 @@ static void *l4_npu_exec_worker(void *arg) {
                 if (qptr) memcpy(qptr + off_in, c->npu_ahb_mapped + off_in, WL_FSR4_LITE_IN_BYTES);
             }
             double ms = 0.0;
-            if (wl_fsr4_qnn_exec_offsets(c->npu_qnn, slot,
-                                         off_in, WL_FSR4_LITE_IN_BYTES,
-                                         off_out, WL_FSR4_LITE_OUT_BYTES, &ms)) {
+            if (wl_fsr4_qnn_exec_offsets_zc(c->npu_qnn, slot,
+                                            off_in, WL_FSR4_LITE_IN_BYTES,
+                                            off_out, WL_FSR4_LITE_OUT_BYTES,
+                                            !c->npu_ahb_staging, &ms)) {
                 c->last_htp_us = (uint32_t)(ms * 1000.0 + 0.5);
                 if (c->npu_ahb_staging && c->npu_ahb_mapped) {
                     uint8_t *qptr = (uint8_t *)wl_fsr4_qnn_mapped(c->npu_qnn);
@@ -1326,10 +1327,14 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         pthread_cond_signal(&c->npu_cv);
         pthread_mutex_unlock(&c->npu_mu);
 
-        // GPU pauses briefly inside the SAME frame until HTP finishes and sets E2
+        // GPU pauses briefly inside the SAME frame until HTP finishes and sets E2.
+        // Pause/resume GPU timestamp around CmdWaitEvents so HUD GPU ms shows active GPU work (~3 ms)
+        // instead of double-counting the NPU execution time inside GPU ms!
+        wl_gpu_timer_pause(&c->timer, vk, cb, tslot);
         VkMemoryBarrier mb_e2 = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT };
         vk->CmdWaitEvents(cb, 1u, &c->ev_e2[ns], VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           1u, &mb_e2, 0u, NULL, 0u, NULL);
+        wl_gpu_timer_resume(&c->timer, vk, cb, tslot);
 
         // K1 (0009.spv) reads scratch[ns]+16687104 directly (NO lite_npu_unpack.spv!) -> K2 (0013.spv) -> vout_target!
         l4_run_pass(c, cb, c->pipe[10], 10u, slot, rw, rh, 0);

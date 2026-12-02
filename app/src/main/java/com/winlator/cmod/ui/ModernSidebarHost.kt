@@ -382,6 +382,9 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
 
     val backendRows = listOf(
         listOf(
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_AUTO to "Automatic (Smart 30s)"
+        ),
+        listOf(
             com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR3_GPU to "FSR 3.1",
             com.winlator.cmod.core.Fsr4NpuManager.BACKEND_SGSR2_GPU to "Snapdragon GSR 2"
         ),

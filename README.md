@@ -18,9 +18,10 @@ Route game **DLSS / NVNGX**, **AMD FSR 4 (FidelityFX API 2.0)**, **FSR 3 / FSR 2
 | Mode | Execution Target | What It Runs |
 | :--- | :--- | :--- |
 | **Off** | Passthrough | Clean bilinear bypass (zero upscaler overhead) |
-| **FSR 3.1 (GPU)** | Adreno GPU | Analytical temporal upscaling + RCAS sharpening on GPU with RDR2 DLSS exposure/reactive/subrect fixes (also acts as automatic crash-free fallback) |
+| **Automatic (Smart)** | Hardware + 30s Adaptive | Detects Hexagon NPU support (8 Elite / 8 Elite Gen 5 vs GPU-only chips), evaluates 30-second rolling FPS, FPS cap, and GPU-vs-NPU power scaling with wide hysteresis and permanent per-session fault blacklisting (zero retry loops) |
+| **FSR 3.1 (GPU)** | Adreno GPU | Analytical temporal upscaling + RCAS sharpening on GPU with RDR2 DLSS exposure/reactive/subrect fixes (default on non-NPU devices & universal fallback) |
 | **Snapdragon GSR 2 (GPU)** | Adreno GPU | Qualcomm Snapdragon Game Super Resolution 2 (3-pass packed 32-bit YCoCg compute shaders) — lowest GPU frame time & bandwidth |
-| **FSR 4.1.2 Lite (NPU)** | **Hexagon HTP NPU** + GPU pre/post | Genuine AMD FidelityFX 2.4.0 FSR 4.1.2 Lite INT8 neural network compiled on-device via Qualcomm QNN (`libQnnHtpPrepare.so`) with **zero-copy `AHardwareBuffer` scratch**, native signed `SFIXED_POINT_8` graph (0 convert/pack/unpack passes), direct output write, SPD auto-exposure skip, and **inter-frame Hexagon micro-sleep** |
+| **FSR 4.1.2 Lite (NPU)** | **Hexagon HTP NPU** + GPU pre/post | Genuine AMD FidelityFX 2.4.0 FSR 4.1.2 Lite INT8 neural network compiled on-device via Qualcomm QNN (`libQnnHtpPrepare.so`) with **zero-copy `AHardwareBuffer` scratch**, native signed `SFIXED_POINT_8` graph (0 convert/pack/unpack passes, zero CPU cache-flush overhead), direct output write, SPD auto-exposure skip, and **inter-frame Hexagon micro-sleep** |
 | **FSR 4.1.2 Lite (GPU)** | Adreno GPU DP4a | Same genuine AMD FSR 4.1.2 Lite INT8 model running 100% on GPU SPIR-V DP4a shaders with direct output write, SPD skip, trimmed barriers, and native Adreno wave widths |
 
 ### 2. Low-Latency Pre-Frame FPS Limiter + NPU Power Profiles

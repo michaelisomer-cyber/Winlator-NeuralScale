@@ -44,6 +44,7 @@ public final class Fsr4NpuManager {
     public static final String POWER_BALANCED = "balanced";
     public static final String POWER_LOW      = "low";
 
+    public static final String BACKEND_AUTO            = "auto";
     public static final String BACKEND_FSR3_GPU        = "fsr3_gpu";
     public static final String BACKEND_SGSR2_GPU       = "sgsr2_gpu";
     public static final String BACKEND_FSR4_1_LITE_NPU = "fsr4_1_lite_npu";
@@ -57,7 +58,7 @@ public final class Fsr4NpuManager {
     public static final String SYNC_SYNC  = "sync";
     public static final int DEFAULT_SHARPNESS_PCT = 55;
 
-    private static final String SHADER_PACK_VERSION = "v8_neuralscale_4modes";
+    private static final String SHADER_PACK_VERSION = "v9_neuralscale_auto";
 
     public static final String LAYER_NAME = "VK_LAYER_WINLATOR_fsr4_npu";
     public static final String LAYER_SO   = "libVkLayer_winlator_fsr4_npu.so";
@@ -237,9 +238,12 @@ public final class Fsr4NpuManager {
     }
 
     public static String normalizeEngine(String raw) {
-        if (raw == null) return BACKEND_FSR4_1_LITE_GPU;
+        if (raw == null) return BACKEND_AUTO;
         String s = raw.trim().toLowerCase();
         switch (s) {
+            case BACKEND_AUTO:
+            case "automatic":
+                return BACKEND_AUTO;
             case BACKEND_FSR3_GPU:
             case "fsr3":
             case "gpu":
@@ -267,8 +271,12 @@ public final class Fsr4NpuManager {
             case "fsr411_full_gpu":
                 return BACKEND_FSR4_1_LITE_GPU;
             default:
-                return BACKEND_FSR4_1_LITE_GPU;
+                return BACKEND_AUTO;
         }
+    }
+
+    public static boolean isAutoBackend(String backend) {
+        return BACKEND_AUTO.equals(normalizeEngine(backend));
     }
 
     public static boolean isNpuBackend(String backend) {
@@ -280,23 +288,43 @@ public final class Fsr4NpuManager {
         return BACKEND_FSR4_1_LITE_NPU.equals(b) || BACKEND_FSR4_1_LITE_GPU.equals(b);
     }
 
+    public static boolean hasSupportedHexagonNpu() {
+        String soc = "";
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31 && android.os.Build.SOC_MODEL != null) {
+                soc += " " + android.os.Build.SOC_MODEL.toLowerCase(java.util.Locale.ENGLISH);
+            }
+        } catch (Throwable ignored) {}
+        if (android.os.Build.HARDWARE != null) {
+            soc += " " + android.os.Build.HARDWARE.toLowerCase(java.util.Locale.ENGLISH);
+        }
+        if (android.os.Build.BOARD != null) {
+            soc += " " + android.os.Build.BOARD.toLowerCase(java.util.Locale.ENGLISH);
+        }
+        return soc.contains("sm8850") || soc.contains("sm8750")
+                || soc.contains("canoe") || soc.contains("sun")
+                || soc.contains("840") || soc.contains("830");
+    }
+
     public static String backendDefaultTag(String backend) {
         switch (normalizeEngine(backend)) {
+            case BACKEND_AUTO:            return "Auto";
             case BACKEND_FSR3_GPU:        return "FSR3.1-GPU";
             case BACKEND_SGSR2_GPU:       return "SGSR2-Adreno";
             case BACKEND_FSR4_1_LITE_NPU: return "FSR4.1-Lite-NPU";
             case BACKEND_FSR4_1_LITE_GPU: return "FSR4.1-Lite-GPU";
-            default:                      return "FSR4.1-Lite-GPU";
+            default:                      return "Auto";
         }
     }
 
     public static String backendDisplayName(String backend) {
         switch (normalizeEngine(backend)) {
+            case BACKEND_AUTO:            return "Automatic (Smart)";
             case BACKEND_FSR3_GPU:        return "FSR 3.1 (GPU)";
             case BACKEND_SGSR2_GPU:       return "Snapdragon GSR 2 (GPU)";
             case BACKEND_FSR4_1_LITE_NPU: return "FSR 4.1.2 Lite (NPU)";
             case BACKEND_FSR4_1_LITE_GPU: return "FSR 4.1.2 Lite (GPU)";
-            default:                      return "FSR 4.1.2 Lite (GPU)";
+            default:                      return "Automatic (Smart)";
         }
     }
 
