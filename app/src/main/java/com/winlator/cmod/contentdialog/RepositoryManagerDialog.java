@@ -120,11 +120,16 @@ public class RepositoryManagerDialog {
         return new DriverRepo("StevenMXZ Turnip Drivers", "https://api.github.com/repos/StevenMXZ/freedreno_turnip-CI/releases");
     }
 
+    public static DriverRepo getBannersTurnipRepo() {
+        return new DriverRepo("Banners Turnip Drivers", "https://api.github.com/repos/The412Banner/Banners-Turnip/releases");
+    }
+
     public static List<DriverRepo> loadDriverRepos(Context context, int limit) {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         String jsonStr = prefs.getString("custom_driver_repos", "");
         ArrayList<DriverRepo> result = new ArrayList<>();
         if (jsonStr.isEmpty()) {
+            result.add(getBannersTurnipRepo());
             result.add(getStevenMxzRepo());
             result.add(new DriverRepo("Whitebelyash Drivers", "https://api.github.com/repos/whitebelyash/AdrenoToolsDrivers/releases"));
             result.add(new DriverRepo("Weab-Chan Turnip Drivers", "https://api.github.com/repos/Weab-chan/freedreno_turnip-CI/releases"));
@@ -135,6 +140,27 @@ public class RepositoryManagerDialog {
                     result.add(DriverRepo.fromJson(array.getJSONObject(i)));
                 }
             } catch (Exception ignored) { }
+            // Ensure existing installs also receive Banners Turnip Drivers once on upgrade
+            if (!prefs.getBoolean("banners_turnip_repo_seeded_v1", false)) {
+                boolean hasBanners = false;
+                for (DriverRepo r : result) {
+                    if (r.apiUrl != null && r.apiUrl.toLowerCase().contains("banners-turnip")) {
+                        hasBanners = true;
+                        break;
+                    }
+                }
+                if (!hasBanners) {
+                    result.add(0, getBannersTurnipRepo());
+                }
+                try {
+                    JSONArray array = new JSONArray();
+                    for (DriverRepo r : result) array.put(r.toJson());
+                    prefs.edit()
+                            .putString("custom_driver_repos", array.toString())
+                            .putBoolean("banners_turnip_repo_seeded_v1", true)
+                            .apply();
+                } catch (Exception ignored) { }
+            }
         }
         for (int i = result.size() - 1; i >= 0; i--) {
             DriverRepo repo = result.get(i);

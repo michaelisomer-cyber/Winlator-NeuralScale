@@ -95,6 +95,10 @@ public class DriverDownloadDialog {
                             String url = asset.getString("browser_download_url");
                             String filename = asset.optString("name", "driver.zip");
                             
+                            String lowerFile = filename.toLowerCase(java.util.Locale.ENGLISH);
+                            if (lowerFile.endsWith("-wayland.zip") || lowerFile.endsWith("-linux.zip")) {
+                                continue;
+                            }
                             if (url.endsWith(".zip") || url.endsWith(".tzst")) {
                                 assets.add(new DriverAsset(filename, url));
                             }
