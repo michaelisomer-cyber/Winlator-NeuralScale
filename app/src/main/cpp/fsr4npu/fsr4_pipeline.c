@@ -62,6 +62,8 @@ struct WlFsr4Pipeline {
     int64_t  auto_cap_changed_ns;    /* monotonic ns when user changed FPS cap */
     int64_t  auto_last_disp_ns;      /* fallback frame-delta timer if vkQueuePresentKHR isn't seen */
     int      auto_seen_present;      /* 1 once vkQueuePresentKHR feeds real present deltas */
+    int64_t  auto_hot_since_ns;      /* monotonic ns when sustained thermal headroom/temp crossed trigger */
+    int      auto_thermal_cooling;   /* 1 while proactive anti-throttling holds cooler mode until <=39.5C / <=0.75 */
     char     auto_tag_buf[64];
 };
 
@@ -249,7 +251,8 @@ static int auto_is_npu_backend(int backend) {
 //    NPU Async when uncapped) and steps smoothly down/up across Full NPU -> Lite NPU -> FSR 3.1 -> SGSR 2
 //  - On non-NPU devices: starts safely on FSR 3.1 GPU and scales across SGSR 2 <-> FSR 3.1 <-> Lite GPU <-> Full GPU
 static void auto_select_backend(WlFsr4Pipeline *p, int fps_limit, int has_supported_npu,
-                                int *out_backend, int *out_npu_sync) {
+                                int anti_throttle, float thermal_headroom, float batt_temp_c,
+                                int *out_backend, int *out_npu_sync, int *out_thermal_cooling) {
     int64_t now_ns = pipe_now_ns();
     pthread_mutex_lock(&p->auto_mu);
 
@@ -317,6 +320,62 @@ static void auto_select_backend(WlFsr4Pipeline *p, int fps_limit, int has_suppor
         auto_reset_window_locked(p);
     }
 
+    // 3b. Proactive Anti-Throttling Mechanism (exists ONLY in Automatic mode AND when FPS is capped!)
+    int thermal_armed = (fps_limit > 0 && anti_throttle != 0);
+    if (!thermal_armed) {
+        p->auto_hot_since_ns = 0;
+        p->auto_thermal_cooling = 0;
+    } else {
+        int has_headroom = (thermal_headroom >= 0.0f);
+        int is_hot = has_headroom
+                     ? (thermal_headroom >= 0.88f || batt_temp_c >= 43.0f)
+                     : (batt_temp_c >= 42.0f);
+        int is_severe = has_headroom
+                        ? (thermal_headroom >= 0.96f || batt_temp_c >= 43.8f)
+                        : (batt_temp_c >= 43.8f);
+        int is_cool = has_headroom
+                      ? (thermal_headroom <= 0.75f && (batt_temp_c <= 0.0f || batt_temp_c <= 40.5f))
+                      : (batt_temp_c > 0.0f && batt_temp_c <= 39.5f);
+
+        if (is_cool && p->auto_thermal_cooling) {
+            p->auto_thermal_cooling = 0;
+            p->auto_hot_since_ns = 0;
+            F4_LOGI("Auto anti-throttling cleared (cooled: headroom=%.2f batt=%.1fC) — upgrades re-enabled",
+                    thermal_headroom, batt_temp_c);
+        }
+
+        if (is_hot) {
+            if (p->auto_hot_since_ns == 0) {
+                p->auto_hot_since_ns = now_ns;
+            } else if ((now_ns - p->auto_hot_since_ns) >= AUTO_EVAL_WINDOW_NS) {
+                int cur = p->auto_cur_backend;
+                int next = cur;
+                if (cur == WL_FSR_BACKEND_FSR4_1_FULL_NPU || cur == WL_FSR_BACKEND_FSR4_1_FULL_GPU ||
+                    cur == WL_FSR_BACKEND_FSR4_1_LITE_NPU || cur == WL_FSR_BACKEND_FSR4_1_LITE_GPU) {
+                    // Proactively drop to FSR 3.1 GPU ~1.5-2C before OEM 44C clock cliff (0 W NPU + lower GPU)
+                    next = WL_FSR_BACKEND_FSR3_GPU;
+                } else if (cur == WL_FSR_BACKEND_FSR3_GPU && is_severe &&
+                           auto_allowed(p, WL_FSR_BACKEND_SGSR2_GPU, has_supported_npu)) {
+                    // Still climbing near severe threshold -> drop to lowest-power SGSR 2
+                    next = WL_FSR_BACKEND_SGSR2_GPU;
+                }
+                if (next != cur) {
+                    F4_LOGI("Auto anti-throttling proactive cool (30s hot: headroom=%.2f batt=%.1fC cap=%d): %s -> %s",
+                            thermal_headroom, batt_temp_c, fps_limit,
+                            backend_display_name(cur), backend_display_name(next));
+                    p->auto_cur_backend = next;
+                    p->auto_cur_npu_sync = 0;
+                    p->auto_thermal_cooling = 1;
+                    p->auto_last_downgrade_ns = now_ns;
+                    p->auto_hot_since_ns = now_ns;
+                    auto_reset_window_locked(p);
+                }
+            }
+        } else {
+            p->auto_hot_since_ns = 0;
+        }
+    }
+
     // 4. Evaluate ONLY after a full 30-second active gameplay average (>= 180 frames)
     if (p->auto_win_ns >= AUTO_EVAL_WINDOW_NS && p->auto_win_frames >= AUTO_MIN_FRAMES) {
         float avg_fps = (float)((double)p->auto_win_frames / ((double)p->auto_win_ns * 1e-9));
@@ -326,8 +385,9 @@ static void auto_select_backend(WlFsr4Pipeline *p, int fps_limit, int has_suppor
         float avg_htp_ms = p->auto_win_disp_n > 0
                            ? (float)((double)p->auto_win_htp_us / (double)p->auto_win_disp_n * 1e-3)
                            : 0.0f;
-        int can_upgrade = (p->auto_last_downgrade_ns == 0) ||
-                          ((now_ns - p->auto_last_downgrade_ns) >= AUTO_UPGRADE_COOLDOWN_NS);
+        int can_upgrade = !p->auto_thermal_cooling &&
+                          ((p->auto_last_downgrade_ns == 0) ||
+                           ((now_ns - p->auto_last_downgrade_ns) >= AUTO_UPGRADE_COOLDOWN_NS));
         int cur = p->auto_cur_backend;
         int cur_sync = p->auto_cur_npu_sync;
         int next = cur;
@@ -508,6 +568,7 @@ static void auto_select_backend(WlFsr4Pipeline *p, int fps_limit, int has_suppor
 
     *out_backend = p->auto_cur_backend;
     *out_npu_sync = p->auto_cur_npu_sync;
+    if (out_thermal_cooling) *out_thermal_cooling = p->auto_thermal_cooling;
     pthread_mutex_unlock(&p->auto_mu);
 }
 
@@ -781,6 +842,9 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
     int npu_sync          = cfg ? cfg->npu_sync : 0;
     int fps_limit         = cfg ? cfg->fps_limit : 0;
     int has_supported_npu = cfg ? cfg->has_supported_npu : 0;
+    int anti_throttle     = cfg ? cfg->anti_throttle : 0;
+    float thermal_headroom = cfg ? cfg->thermal_headroom : -1.0f;
+    float batt_temp_c     = cfg ? cfg->batt_temp_c : 0.0f;
     float sharpness       = (cfg && cfg->sharpness >= 0.0f) ? cfg->sharpness
                           : ((frame->flags & WLFSR4_FLAG_SHARPEN) ? frame->sharpness : 0.55f);
     if (sharpness < 0.0f) sharpness = 0.0f;
@@ -796,9 +860,12 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
     }
 
     int is_auto = (requested_backend == WL_FSR_BACKEND_AUTO);
+    int thermal_cooling = 0;
     int backend = requested_backend;
     if (is_auto) {
-        auto_select_backend(p, fps_limit, has_supported_npu, &backend, &npu_sync);
+        auto_select_backend(p, fps_limit, has_supported_npu,
+                            anti_throttle, thermal_headroom, batt_temp_c,
+                            &backend, &npu_sync, &thermal_cooling);
     } else if (backend != WL_FSR_BACKEND_FSR3_GPU &&
                backend != WL_FSR_BACKEND_SGSR2_GPU &&
                backend != WL_FSR_BACKEND_FSR4_1_LITE_NPU &&
@@ -930,8 +997,10 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
 
     if (is_auto) {
         auto_note_result(p, backend, has_supported_npu, res);
-        if (res->backend_tag && strncmp(res->backend_tag, "Auto:", 5) != 0) {
-            snprintf(p->auto_tag_buf, sizeof p->auto_tag_buf, "Auto: %s", res->backend_tag);
+        if (res->backend_tag && strncmp(res->backend_tag, "Auto", 4) != 0) {
+            snprintf(p->auto_tag_buf, sizeof p->auto_tag_buf,
+                     thermal_cooling ? "Auto (Cool): %s" : "Auto: %s",
+                     res->backend_tag);
             res->backend_tag = p->auto_tag_buf;
         }
     }

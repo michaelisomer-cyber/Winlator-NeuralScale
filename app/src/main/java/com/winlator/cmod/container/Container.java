@@ -235,6 +235,12 @@ public class Container {
     public void setFsr4Sharpness(int pct) {
         putExtra("fsr4Sharpness", String.valueOf(com.winlator.cmod.core.Fsr4NpuManager.normalizeSharpnessPct(pct)));
     }
+    public boolean isFsr4AntiThrottle() {
+        return "1".equals(getExtra("fsr4AntiThrottle", "0"));
+    }
+    public void setFsr4AntiThrottle(boolean enabled) {
+        putExtra("fsr4AntiThrottle", enabled ? "1" : "0");
+    }
 
     public String getDisplayXPresentMode() {
         String value = getExtra("displayXPresentMode", null);

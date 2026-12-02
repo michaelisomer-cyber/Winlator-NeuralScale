@@ -1065,6 +1065,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
         }
         if (taskManagerSidebar != null) taskManagerSidebar.stop();
         fpsHandoffHandler.removeCallbacks(fpsHandoffTick);
+        fpsHandoffHandler.removeCallbacks(thermalPollTick);
         if (ownsPrefixLease && environment == null && container != null) {
             com.winlator.cmod.core.ContainerSessionGate.stop(container.id);
             ownsPrefixLease = false;
@@ -1929,7 +1930,26 @@ public class XServerDisplayActivity extends AppCompatActivity {
             container.setFsr4NpuEngine(norm);
             container.saveData();
         }
+        syncThermalPollerState();
         if (modernSidebar != null) modernSidebar.onRuntimeStatusChanged();
+    }
+
+    public void setFsr4AntiThrottleEnabled(boolean enabled) {
+        ImageFs fs = imageFs != null ? imageFs : ImageFs.find(this);
+        com.winlator.cmod.core.Fsr4NpuManager.setLiveAntiThrottle(fs, enabled);
+        if (shortcut != null) {
+            shortcut.putExtra("fsr4AntiThrottle", enabled ? "1" : "0");
+            shortcut.saveData();
+        } else if (container != null) {
+            container.setFsr4AntiThrottle(enabled);
+            container.saveData();
+        }
+        syncThermalPollerState();
+        if (modernSidebar != null) modernSidebar.onRuntimeStatusChanged();
+    }
+
+    public int getLiveFpsLimit() {
+        return desiredFpsLimit;
     }
 
     public void setFsr4NpuLiveSync(String syncMode) {
@@ -1958,12 +1978,42 @@ public class XServerDisplayActivity extends AppCompatActivity {
         }
     };
 
+    private final Runnable thermalPollTick = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || isDestroyed()) return;
+            ImageFs fs = imageFs != null ? imageFs : ImageFs.find(XServerDisplayActivity.this);
+            String curEngine = com.winlator.cmod.core.Fsr4NpuManager.readLiveEngine(fs,
+                    com.winlator.cmod.core.Fsr4NpuManager.resolveEngine(container, shortcut));
+            if (desiredFpsLimit > 0 && com.winlator.cmod.core.Fsr4NpuManager.isAutoBackend(curEngine)) {
+                float hr = com.winlator.cmod.core.Fsr4NpuManager.sampleThermalHeadroom(XServerDisplayActivity.this);
+                float tempC = com.winlator.cmod.core.Fsr4NpuManager.sampleBatteryTempC(XServerDisplayActivity.this);
+                com.winlator.cmod.core.Fsr4NpuManager.setLiveThermalSample(fs, hr, tempC);
+                if (modernSidebar != null) modernSidebar.onRuntimeStatusChanged();
+                // Poll every 12 s (safely above Android's 10 s PowerManager.getThermalHeadroom rate limit)
+                fpsHandoffHandler.postDelayed(this, 12000L);
+            }
+        }
+    };
+
+    private void syncThermalPollerState() {
+        fpsHandoffHandler.removeCallbacks(thermalPollTick);
+        if (isFinishing() || isDestroyed() || desiredFpsLimit <= 0) return;
+        ImageFs fs = imageFs != null ? imageFs : ImageFs.find(this);
+        String curEngine = com.winlator.cmod.core.Fsr4NpuManager.readLiveEngine(fs,
+                com.winlator.cmod.core.Fsr4NpuManager.resolveEngine(container, shortcut));
+        if (com.winlator.cmod.core.Fsr4NpuManager.isAutoBackend(curEngine)) {
+            fpsHandoffHandler.post(thermalPollTick);
+        }
+    }
+
     public void applyLiveFpsLimit(int fps) {
         int clamped = Math.max(0, Math.min(1000, fps));
         desiredFpsLimit = clamped;
         ImageFs fs = imageFs != null ? imageFs : ImageFs.find(this);
         com.winlator.cmod.core.Fsr4NpuManager.setLiveFpsLimit(fs, clamped);
         syncFpsLimiterHandoff();
+        syncThermalPollerState();
         if (modernSidebar != null) modernSidebar.onRuntimeStatusChanged();
         fpsHandoffHandler.removeCallbacks(fpsHandoffTick);
         if (clamped > 0 && !isFinishing() && !isDestroyed()) {

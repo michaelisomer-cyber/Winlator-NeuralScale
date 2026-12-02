@@ -78,11 +78,14 @@ fun Fsr4NpuSettingsCard(
     engine: String = Fsr4NpuManager.BACKEND_AUTO,
     npuSync: String = Fsr4NpuManager.SYNC_ASYNC,
     sharpnessPct: Int = Fsr4NpuManager.DEFAULT_SHARPNESS_PCT,
+    antiThrottle: Boolean = false,
+    fpsLimit: Int = 0,
     onModeChanged: (String) -> Unit,
     onPowerChanged: (String) -> Unit,
     onEngineChanged: (String) -> Unit = {},
     onNpuSyncChanged: (String) -> Unit = {},
     onSharpnessChanged: (Int) -> Unit = {},
+    onAntiThrottleChanged: (Boolean) -> Unit = {},
 ) {
     val normMode = Fsr4NpuManager.normalizeMode(mode)
     val normPower = Fsr4NpuManager.normalizePower(power)
@@ -156,6 +159,29 @@ fun Fsr4NpuSettingsCard(
             }
         )
         if (enabled) {
+            if (isAuto) {
+                SettingsDivider()
+                if (fpsLimit > 0) {
+                    SettingToggle(
+                        label = "Enable Anti-Throttling Mechanism",
+                        checked = antiThrottle,
+                        onChanged = onAntiThrottleChanged
+                    )
+                    Text(
+                        "Recommended with capped FPS ($fpsLimit FPS): proactively steps to FSR 3.1 near ~42\u00b0C before OEM clock throttling and climbs back at \u226439.5\u00b0C.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+                    )
+                } else {
+                    Text(
+                        "Tip: Cap FPS (e.g. 30/40 FPS) in the sidebar or frame-rate limit to keep the GPU cooler and unlock the Anti-Throttling mechanism.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
             if (isNpu) {
                 SettingsDivider()
                 SettingMappedChoice(

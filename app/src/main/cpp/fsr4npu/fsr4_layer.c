@@ -503,6 +503,9 @@ typedef struct {
     int   npu_sync;
     float sharpness;
     int   fps_limit;
+    int   anti_throttle;
+    float thermal_headroom;
+    float batt_temp_c;
 } LiveCtrlState;
 
 static int is_pacer_only_mode(void) {
@@ -545,7 +548,7 @@ static uint64_t pack_live_ctrl(const LiveCtrlState *c) {
 
 static void read_live_ctrl(LiveCtrlState *out) {
     static pthread_mutex_t ctrl_mu = PTHREAD_MUTEX_INITIALIZER;
-    static LiveCtrlState cached = { 1, -1, 0, -1.0f, 0 };
+    static LiveCtrlState cached = { 1, -1, 0, -1.0f, 0, 0, -1.0f, 0.0f };
     static uint64_t last_check_ms = 0;
     pthread_mutex_lock(&ctrl_mu);
     if (cached.backend < 0) {
@@ -563,6 +566,10 @@ static void read_live_ctrl(LiveCtrlState *out) {
         if (fl < 0) fl = 0;
         if (fl > 1000) fl = 1000;
         cached.fps_limit = fl;
+        const char *env_at = getenv("WINLATOR_FSR4_ANTI_THROTTLE");
+        cached.anti_throttle = (env_at && (env_at[0] == '1' || !strcmp(env_at, "true") || !strcmp(env_at, "on"))) ? 1 : 0;
+        cached.thermal_headroom = -1.0f;
+        cached.batt_temp_c = 0.0f;
     }
     uint64_t now = layer_now_ms();
     if (now - last_check_ms >= 100ULL) {
@@ -591,6 +598,13 @@ static void read_live_ctrl(LiveCtrlState *out) {
                         if (fl < 0) fl = 0;
                         if (fl > 1000) fl = 1000;
                         cached.fps_limit = fl;
+                    } else if (strncmp(buf, "anti_throttle=", 14) == 0) {
+                        const char *v = buf + 14;
+                        cached.anti_throttle = (v[0] == '1' || strncmp(v, "true", 4) == 0 || strncmp(v, "on", 2) == 0) ? 1 : 0;
+                    } else if (strncmp(buf, "thermal_headroom=", 17) == 0) {
+                        cached.thermal_headroom = (float)atof(buf + 17);
+                    } else if (strncmp(buf, "batt_temp_c=", 12) == 0) {
+                        cached.batt_temp_c = (float)atof(buf + 12);
                     } else if (strncmp(buf, "enabled=", 8) == 0) {
                         const char *v = buf + 8;
                         cached.enabled = !(v[0] == '0' || strncmp(v, "off", 3) == 0 || strncmp(v, "false", 5) == 0);
@@ -1611,6 +1625,9 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
         dcfg.sharpness = live_ctrl.sharpness;
         dcfg.fps_limit = live_ctrl.fps_limit;
         dcfg.has_supported_npu = d->has_supported_npu;
+        dcfg.anti_throttle = live_ctrl.anti_throttle;
+        dcfg.thermal_headroom = live_ctrl.thermal_headroom;
+        dcfg.batt_temp_c = live_ctrl.batt_temp_c;
         if (frame.flags & WLFSR4_FLAG_XESS_FALLBACK) {
             dcfg.backend = WL_FSR_BACKEND_FSR3_GPU;
         }

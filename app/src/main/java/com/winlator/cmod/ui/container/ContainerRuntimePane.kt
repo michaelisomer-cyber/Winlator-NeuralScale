@@ -87,6 +87,8 @@ internal fun ContainerRuntimePane(
     var fsr4NpuEngine by remember { mutableStateOf(container.getFsr4NpuEngine()) }
     var fsr4NpuSync by remember { mutableStateOf(container.getFsr4NpuSync()) }
     var fsr4Sharpness by remember { mutableStateOf(container.getFsr4Sharpness()) }
+    var fsr4AntiThrottle by remember { mutableStateOf(container.isFsr4AntiThrottle()) }
+    val savedNativeFpsLimit = remember(container) { com.winlator.cmod.core.Fsr4NpuManager.resolveFpsLimit(container, null) }
 
     var surfaceFormat by remember { mutableStateOf(container.getSurfaceFormat()) }
     var displayXBypass by remember { mutableStateOf(container.getTrueDisplayX()) }
@@ -183,6 +185,8 @@ internal fun ContainerRuntimePane(
                 engine = fsr4NpuEngine,
                 npuSync = fsr4NpuSync,
                 sharpnessPct = fsr4Sharpness,
+                antiThrottle = fsr4AntiThrottle,
+                fpsLimit = maxOf(savedNativeFpsLimit, frameRate.toIntOrNull() ?: 0),
                 onModeChanged = {
                     fsr4NpuMode = it
                     container.setFsr4NpuMode(it)
@@ -206,6 +210,11 @@ internal fun ContainerRuntimePane(
                 onSharpnessChanged = {
                     fsr4Sharpness = it
                     container.setFsr4Sharpness(it)
+                    container.saveData()
+                },
+                onAntiThrottleChanged = {
+                    fsr4AntiThrottle = it
+                    container.setFsr4AntiThrottle(it)
                     container.saveData()
                 }
             )

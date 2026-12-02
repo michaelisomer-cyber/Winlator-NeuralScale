@@ -223,6 +223,10 @@ private class ContainerEditorStateV2(
     var fsr4Sharpness by mutableIntStateOf(
         editing?.fsr4Sharpness ?: com.winlator.cmod.core.Fsr4NpuManager.DEFAULT_SHARPNESS_PCT
     )
+    var fsr4AntiThrottle by mutableStateOf(
+        editing?.isFsr4AntiThrottle ?: false
+    )
+    val savedNativeFpsLimit = editing?.let { com.winlator.cmod.core.Fsr4NpuManager.resolveFpsLimit(it, null) } ?: 0
 
     var graphicsDriver by mutableStateOf(
         editing?.graphicsDriver ?: if (OpenGLDriverDefaults.shouldUseFreedreno(context, preferredDriver)) {
@@ -343,7 +347,7 @@ private class ContainerEditorStateV2(
         displayServer, renderer, rendererPresentMode, rendererDriver, filterMode, surfaceFormat, trueDisplayX,
         displayXPerformanceMode, displayXPresentAtRefreshRate, displayXPresentMode, displayXDynamicRange,
         displayXPrecisePresentation, frameGenEngine, frameGenEnabled, frameGenMultiplier,
-        frameGenTargetRate, frameGenFlowScale, fsr4NpuMode, fsr4NpuPower, fsr4NpuEngine, fsr4NpuSync, fsr4Sharpness, graphicsDriver, freedrenoVersion, graphicsConfig,
+        frameGenTargetRate, frameGenFlowScale, fsr4NpuMode, fsr4NpuPower, fsr4NpuEngine, fsr4NpuSync, fsr4Sharpness, fsr4AntiThrottle, graphicsDriver, freedrenoVersion, graphicsConfig,
         wrapper, wrapperConfig, emulator, fexVersion, boxVersion, fexPreset, boxPreset, exclusive, xinput, dinput,
         forceSsbs, syncCpu, startup, openGlDefaultInitialized, envVars,
         cpu64.joinToString(), cpu32.joinToString(), components.entries.sortedBy { it.key }.joinToString()
@@ -502,6 +506,7 @@ internal fun ContainerEditorV2(editId: Int?, onBack: () -> Unit, onCreated: () -
         container.setFsr4NpuEngine(state.fsr4NpuEngine)
         container.setFsr4NpuSync(state.fsr4NpuSync)
         container.setFsr4Sharpness(state.fsr4Sharpness)
+        container.setFsr4AntiThrottle(state.fsr4AntiThrottle)
         container.setDXWrapper(state.wrapper)
         container.setDXWrapperConfig(state.wrapperConfig)
         container.setBuiltinDecoder(state.builtinDecoder)
@@ -610,6 +615,7 @@ internal fun ContainerEditorV2(editId: Int?, onBack: () -> Unit, onCreated: () -
                     .put("fsr4NpuEngine", state.fsr4NpuEngine)
                     .put("fsr4NpuSync", state.fsr4NpuSync)
                     .put("fsr4Sharpness", state.fsr4Sharpness.toString())
+                    .put("fsr4AntiThrottle", if (state.fsr4AntiThrottle) "1" else "0")
                     .put("openGlDefaultInitialized", if (state.openGlDefaultInitialized) "1" else "0")
                     .put("autoMesaGlVersionOverride", "0"))
             }
@@ -953,11 +959,14 @@ private fun ContainerCategoryV2(
                 engine = s.fsr4NpuEngine,
                 npuSync = s.fsr4NpuSync,
                 sharpnessPct = s.fsr4Sharpness,
+                antiThrottle = s.fsr4AntiThrottle,
+                fpsLimit = maxOf(s.savedNativeFpsLimit, s.frameRate.toIntOrNull() ?: 0),
                 onModeChanged = { s.fsr4NpuMode = it },
                 onPowerChanged = { s.fsr4NpuPower = it },
                 onEngineChanged = { s.fsr4NpuEngine = it },
                 onNpuSyncChanged = { s.fsr4NpuSync = it },
                 onSharpnessChanged = { s.fsr4Sharpness = it },
+                onAntiThrottleChanged = { s.fsr4AntiThrottle = it },
             )
             SettingsCard {
                 SettingChoice(

@@ -228,6 +228,10 @@ private class ShortcutEditorStateV2(val shortcut: Shortcut) {
     var fsr4Sharpness by mutableIntStateOf(
         com.winlator.cmod.core.Fsr4NpuManager.resolveSharpnessPct(container, shortcut)
     )
+    var fsr4AntiThrottle by mutableStateOf(
+        com.winlator.cmod.core.Fsr4NpuManager.resolveAntiThrottle(container, shortcut)
+    )
+    val savedNativeFpsLimit = com.winlator.cmod.core.Fsr4NpuManager.resolveFpsLimit(container, shortcut)
 
     var graphicsDriver by mutableStateOf(StringUtils.parseIdentifier(shortcut.getExtra("graphicsDriver", container.getGraphicsDriver())))
     private val defaultDriverVersion = runCatching {
@@ -1182,6 +1186,8 @@ private fun ShortcutCategoryV2(
                 engine = s.fsr4NpuEngine,
                 npuSync = s.fsr4NpuSync,
                 sharpnessPct = s.fsr4Sharpness,
+                antiThrottle = s.fsr4AntiThrottle,
+                fpsLimit = maxOf(s.savedNativeFpsLimit, s.frameRate.toIntOrNull() ?: 0),
                 onModeChanged = {
                     s.fsr4NpuMode = it
                     s.extra("fsr4NpuMode", it)
@@ -1201,6 +1207,10 @@ private fun ShortcutCategoryV2(
                 onSharpnessChanged = {
                     s.fsr4Sharpness = it
                     s.extra("fsr4Sharpness", it.toString())
+                },
+                onAntiThrottleChanged = {
+                    s.fsr4AntiThrottle = it
+                    s.extra("fsr4AntiThrottle", if (it) "1" else "0")
                 },
             )
             SettingsCard {

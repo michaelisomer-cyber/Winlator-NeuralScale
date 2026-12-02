@@ -134,6 +134,10 @@ public final class Fsr4NpuManager {
         public final String backendTag;
         public final String npuSync;
         public final int sharpnessPct;
+        public final boolean antiThrottle;
+        public final int fpsLimit;
+        public final float thermalHeadroom;
+        public final float battTempC;
 
         public LiveStatus(String configuredMode, boolean npuPackPresent, boolean enabled,
                           boolean active, boolean npuActive, String api, String quality,
@@ -141,7 +145,8 @@ public final class Fsr4NpuManager {
                           int gpuUs, int htpUs, long dispatches, String reason,
                           boolean layerLoaded, String driverName, String ahbMode,
                           String npuState, String rdr2Patch, String engine,
-                          String backendTag, String npuSync, int sharpnessPct) {
+                          String backendTag, String npuSync, int sharpnessPct,
+                          boolean antiThrottle, int fpsLimit, float thermalHeadroom, float battTempC) {
             this.configuredMode = configuredMode;
             this.configured = !MODE_OFF.equals(configuredMode);
             this.npuPackPresent = npuPackPresent;
@@ -166,6 +171,10 @@ public final class Fsr4NpuManager {
             this.backendTag = (backendTag != null && !backendTag.isEmpty()) ? backendTag : backendDefaultTag(this.engine);
             this.npuSync = normalizeNpuSync(npuSync);
             this.sharpnessPct = normalizeSharpnessPct(sharpnessPct);
+            this.antiThrottle = antiThrottle;
+            this.fpsLimit = Math.max(0, Math.min(1000, fpsLimit));
+            this.thermalHeadroom = thermalHeadroom;
+            this.battTempC = battTempC;
         }
     }
 
@@ -401,6 +410,43 @@ public final class Fsr4NpuManager {
         return container != null ? normalizeSharpnessPct(container.getFsr4Sharpness()) : DEFAULT_SHARPNESS_PCT;
     }
 
+    public static boolean resolveAntiThrottle(Container container, Shortcut shortcut) {
+        if (shortcut != null) {
+            String v = shortcut.getExtra("fsr4AntiThrottle", null);
+            if (v != null && !v.isEmpty()) {
+                return "1".equals(v.trim()) || "true".equalsIgnoreCase(v.trim());
+            }
+        }
+        return container != null && container.isFsr4AntiThrottle();
+    }
+
+    /** Samples Android's 10-second thermal headroom forecast (API 30+); returns -1f if unavailable/NaN. */
+    public static float sampleThermalHeadroom(Context context) {
+        if (context == null || android.os.Build.VERSION.SDK_INT < 30) return -1.0f;
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (pm == null) return -1.0f;
+            float hr = pm.getThermalHeadroom(10);
+            return (Float.isNaN(hr) || Float.isInfinite(hr) || hr < 0.0f) ? -1.0f : hr;
+        } catch (Throwable ignored) {
+            return -1.0f;
+        }
+    }
+
+    /** Samples current battery temperature in Celsius via sticky ACTION_BATTERY_CHANGED; returns 0f if unknown. */
+    public static float sampleBatteryTempC(Context context) {
+        if (context == null) return 0.0f;
+        try {
+            android.content.Intent bi = context.registerReceiver(null,
+                    new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+            if (bi == null) return 0.0f;
+            int tenthsC = bi.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0);
+            return tenthsC > 0 ? (tenthsC / 10.0f) : 0.0f;
+        } catch (Throwable ignored) {
+            return 0.0f;
+        }
+    }
+
     public static File getCtrlFile(ImageFs imageFs) {
         return new File(imageFs.getTmpDir(), CTRL_FILE_NAME);
     }
@@ -549,7 +595,55 @@ public final class Fsr4NpuManager {
         return fps;
     }
 
-    public static void writeLiveCtrl(ImageFs imageFs, boolean enabled, String backend, String npuSync, int sharpnessPct, int fpsLimit) {
+    public static boolean readLiveAntiThrottle(ImageFs imageFs, boolean fallback) {
+        boolean val = fallback;
+        File f = getCtrlFile(imageFs);
+        if (!f.isFile()) return val;
+        String txt = FileUtils.readString(f);
+        if (txt == null) return val;
+        for (String line : txt.split("\n")) {
+            String s = line.trim().toLowerCase();
+            if (s.startsWith("anti_throttle=")) {
+                String v = s.substring(14).trim();
+                val = v.equals("1") || v.equals("true") || v.equals("on");
+            }
+        }
+        return val;
+    }
+
+    public static float readLiveThermalHeadroom(ImageFs imageFs) {
+        float val = -1.0f;
+        File f = getCtrlFile(imageFs);
+        if (!f.isFile()) return val;
+        String txt = FileUtils.readString(f);
+        if (txt == null) return val;
+        for (String line : txt.split("\n")) {
+            String s = line.trim().toLowerCase();
+            if (s.startsWith("thermal_headroom=")) {
+                try { val = Float.parseFloat(s.substring(17).trim()); } catch (NumberFormatException ignored) {}
+            }
+        }
+        return val;
+    }
+
+    public static float readLiveBattTempC(ImageFs imageFs) {
+        float val = 0.0f;
+        File f = getCtrlFile(imageFs);
+        if (!f.isFile()) return val;
+        String txt = FileUtils.readString(f);
+        if (txt == null) return val;
+        for (String line : txt.split("\n")) {
+            String s = line.trim().toLowerCase();
+            if (s.startsWith("batt_temp_c=")) {
+                try { val = Float.parseFloat(s.substring(12).trim()); } catch (NumberFormatException ignored) {}
+            }
+        }
+        return val;
+    }
+
+    public static void writeLiveCtrl(ImageFs imageFs, boolean enabled, String backend, String npuSync,
+                                     int sharpnessPct, int fpsLimit, boolean antiThrottle,
+                                     float thermalHeadroom, float battTempC) {
         File tmpDir = imageFs.getTmpDir();
         if (!tmpDir.exists()) tmpDir.mkdirs();
         String normB = normalizeEngine(backend);
@@ -557,9 +651,17 @@ public final class Fsr4NpuManager {
         int normPct = normalizeSharpnessPct(sharpnessPct);
         int normFps = Math.max(0, Math.min(1000, fpsLimit));
         String content = String.format(java.util.Locale.ENGLISH,
-                "enabled=%d\nbackend=%s\nengine=%s\nnpu_sync=%s\nsharpness=%.2f\nfps_limit=%d\n",
-                enabled ? 1 : 0, normB, normB, normSync, normPct / 100.0f, normFps);
+                "enabled=%d\nbackend=%s\nengine=%s\nnpu_sync=%s\nsharpness=%.2f\nfps_limit=%d\nanti_throttle=%d\nthermal_headroom=%.3f\nbatt_temp_c=%.1f\n",
+                enabled ? 1 : 0, normB, normB, normSync, normPct / 100.0f, normFps,
+                antiThrottle ? 1 : 0, thermalHeadroom, battTempC);
         FileUtils.writeString(getCtrlFile(imageFs), content);
+    }
+
+    public static void writeLiveCtrl(ImageFs imageFs, boolean enabled, String backend, String npuSync, int sharpnessPct, int fpsLimit) {
+        writeLiveCtrl(imageFs, enabled, backend, npuSync, sharpnessPct, fpsLimit,
+                readLiveAntiThrottle(imageFs, false),
+                readLiveThermalHeadroom(imageFs),
+                readLiveBattTempC(imageFs));
     }
 
     public static void writeLiveCtrl(ImageFs imageFs, boolean enabled, String backend, String npuSync, int sharpnessPct) {
@@ -612,20 +714,49 @@ public final class Fsr4NpuManager {
                 fpsLimit);
     }
 
+    public static void setLiveAntiThrottle(ImageFs imageFs, boolean antiThrottle) {
+        writeLiveCtrl(imageFs, isLiveEnabled(imageFs),
+                readLiveEngine(imageFs, BACKEND_AUTO),
+                readLiveNpuSync(imageFs, SYNC_ASYNC),
+                readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT),
+                readLiveFpsLimit(imageFs, 0),
+                antiThrottle,
+                readLiveThermalHeadroom(imageFs),
+                readLiveBattTempC(imageFs));
+    }
+
+    public static void setLiveThermalSample(ImageFs imageFs, float thermalHeadroom, float battTempC) {
+        writeLiveCtrl(imageFs, isLiveEnabled(imageFs),
+                readLiveEngine(imageFs, BACKEND_AUTO),
+                readLiveNpuSync(imageFs, SYNC_ASYNC),
+                readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT),
+                readLiveFpsLimit(imageFs, 0),
+                readLiveAntiThrottle(imageFs, false),
+                thermalHeadroom,
+                battTempC);
+    }
+
     public static LiveStatus readLiveStatus(Context context, ImageFs imageFs,
                                             Container container, Shortcut shortcut) {
         String mode = resolveMode(container, shortcut);
         String defaultEngine = resolveEngine(container, shortcut);
         String defaultSync = resolveNpuSync(container, shortcut);
         int defaultSharp = resolveSharpnessPct(container, shortcut);
+        boolean defaultAntiThrottle = resolveAntiThrottle(container, shortcut);
+        int defaultFps = resolveFpsLimit(container, shortcut);
         String ctrlEngine = readLiveEngine(imageFs, defaultEngine);
         String ctrlSync = readLiveNpuSync(imageFs, defaultSync);
         int ctrlSharp = readLiveSharpnessPct(imageFs, defaultSharp);
+        boolean ctrlAntiThrottle = readLiveAntiThrottle(imageFs, defaultAntiThrottle);
+        int ctrlFps = readLiveFpsLimit(imageFs, defaultFps);
+        float ctrlHeadroom = readLiveThermalHeadroom(imageFs);
+        float ctrlBattTemp = readLiveBattTempC(imageFs);
         boolean packReady = hasNpuPackInstalled(context);
         if (MODE_OFF.equals(mode)) {
             return new LiveStatus(mode, packReady, false, false, false,
                     "None", "Off", "", "", "perf", 0, 0, 0L, "disabled_in_container",
-                    false, "", "", "", "none", ctrlEngine, "Off", ctrlSync, ctrlSharp);
+                    false, "", "", "", "none", ctrlEngine, "Off", ctrlSync, ctrlSharp,
+                    ctrlAntiThrottle, ctrlFps, ctrlHeadroom, ctrlBattTemp);
         }
 
         boolean ctrlEnabled = isLiveEnabled(imageFs);
@@ -635,7 +766,8 @@ public final class Fsr4NpuManager {
             return new LiveStatus(mode, packReady, ctrlEnabled, false, false,
                     "None", "Standby", "", "", "perf", 0, 0, 0L,
                     packReady ? "waiting_for_game" : "missing_npu_pack",
-                    false, "", "", "", "none", ctrlEngine, backendDefaultTag(ctrlEngine), ctrlSync, ctrlSharp);
+                    false, "", "", "", "none", ctrlEngine, backendDefaultTag(ctrlEngine), ctrlSync, ctrlSharp,
+                    ctrlAntiThrottle, ctrlFps, ctrlHeadroom, ctrlBattTemp);
         }
 
         boolean enabled = ctrlEnabled;
@@ -732,7 +864,8 @@ public final class Fsr4NpuManager {
         return new LiveStatus(mode, packReady, enabled, active, npu,
                 api, quality, render, output, preset, gpuUs, htpUs, dispatches, reason,
                 layerLoaded, driverName, ahbMode, npuState, rdr2Patch, engine,
-                backendTag, npuSync, sharpnessPct);
+                backendTag, npuSync, sharpnessPct,
+                ctrlAntiThrottle, ctrlFps, ctrlHeadroom, ctrlBattTemp);
     }
 
     private static final String NV_SIG_OVERRIDE_GUID = "{41FCC608-8496-4DEF-B43E-7D9BD675A6FF}";
@@ -788,11 +921,14 @@ public final class Fsr4NpuManager {
         String engine = resolveEngine(container, shortcut);
         String npuSync = resolveNpuSync(container, shortcut);
         int sharpnessPct = resolveSharpnessPct(container, shortcut);
+        boolean antiThrottle = resolveAntiThrottle(container, shortcut);
+        float initHeadroom = sampleThermalHeadroom(context);
+        float initBattTemp = sampleBatteryTempC(context);
         File fsr4PrivateDir = new File(context.getFilesDir(), "fsr4");
         fsr4PrivateDir.mkdirs();
 
-        // Initialize live sidebar control file to ON with configured backend, sync mode, RCAS sharpness, and FPS limit
-        writeLiveCtrl(imageFs, true, engine, npuSync, sharpnessPct, initialFpsLimit);
+        // Initialize live sidebar control file to ON with configured backend, sync mode, RCAS sharpness, FPS limit, and anti-throttling
+        writeLiveCtrl(imageFs, true, engine, npuSync, sharpnessPct, initialFpsLimit, antiThrottle, initHeadroom, initBattTemp);
 
         boolean wantDlss = usesNvidiaSpoof(mode);
         boolean wantRdna4 = MODE_NATIVE.equals(mode);
@@ -835,6 +971,7 @@ public final class Fsr4NpuManager {
         envVars.put("WINLATOR_FSR4_SHARPNESS", String.format(java.util.Locale.ENGLISH, "%.2f", sharpnessPct / 100.0f));
         envVars.put("WINLATOR_FSR4_PRESET", MODE_ULTRAPERF.equals(mode) ? "ultraperf" : "auto");
         envVars.put("WINLATOR_FPS_LIMIT", String.valueOf(initialFpsLimit));
+        envVars.put("WINLATOR_FSR4_ANTI_THROTTLE", antiThrottle ? "1" : "0");
         envVars.put("WINLATOR_FSR4_CTRL_FILE", getCtrlFile(imageFs).getAbsolutePath());
         envVars.put("WINLATOR_FSR4_STATUS_FILE", statusFile.getAbsolutePath());
         envVars.put("WINLATOR_PACER_HB_FILE", pacerHbFile.getAbsolutePath());

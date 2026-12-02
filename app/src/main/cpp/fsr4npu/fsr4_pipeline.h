@@ -129,6 +129,9 @@ typedef struct WlFsrDispatchConfig {
     float sharpness;         /* 0.0f..1.0f user RCAS sharpness (-1.0f = default 0.55f) */
     int   fps_limit;         /* 0 = uncapped, >0 = active FPS limit */
     int   has_supported_npu; /* 1 = Snapdragon 8 Elite / 8 Elite Gen 5 with bundled HTP v79/v81 pack */
+    int   anti_throttle;     /* 1 = proactive anti-throttling enabled (Auto mode + capped FPS ONLY) */
+    float thermal_headroom;  /* Android PowerManager.getThermalHeadroom(10); < 0 if unavailable/NaN */
+    float batt_temp_c;       /* Battery temperature in C (fallback if thermal_headroom < 0); <= 0 if unknown */
 } WlFsrDispatchConfig;
 
 typedef struct WlFsrDispatchResult {
