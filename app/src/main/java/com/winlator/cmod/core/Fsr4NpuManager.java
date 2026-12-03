@@ -47,6 +47,8 @@ public final class Fsr4NpuManager {
     public static final String BACKEND_AUTO            = "auto";
     public static final String BACKEND_FSR3_GPU        = "fsr3_gpu";
     public static final String BACKEND_SGSR2_GPU       = "sgsr2_gpu";
+    /** Deprecated & disabled at runtime due to severe moving-object temporal ghosting; code/assets kept in repo. */
+    public static final boolean ENABLE_DEPRECATED_FSR41 = false;
     public static final String BACKEND_FSR4_1_LITE_NPU = "fsr4_1_lite_npu";
     public static final String BACKEND_FSR4_1_LITE_GPU = "fsr4_1_lite_gpu";
     public static final String BACKEND_FSR4_1_FULL_NPU = "fsr4_1_full_npu";
@@ -279,21 +281,21 @@ public final class Fsr4NpuManager {
             case BACKEND_FSR4_1_FULL_NPU:
             case "fsr411_full_npu":
             case "411_full_npu":
-                return BACKEND_FSR4_1_FULL_NPU;
+                return ENABLE_DEPRECATED_FSR41 ? BACKEND_FSR4_1_FULL_NPU : BACKEND_AUTO;
             case BACKEND_FSR4_1_FULL_GPU:
             case "fsr411_full_gpu":
             case "411_full_gpu":
-                return BACKEND_FSR4_1_FULL_GPU;
+                return ENABLE_DEPRECATED_FSR41 ? BACKEND_FSR4_1_FULL_GPU : BACKEND_AUTO;
             case BACKEND_FSR4_1_LITE_NPU:
             case "fsr412_lite_npu":
             case "fsr4_0_npu":
             case "fsr4":
             case "fsr4_npu":
             case "npu":
-                return BACKEND_FSR4_1_LITE_NPU;
+                return ENABLE_DEPRECATED_FSR41 ? BACKEND_FSR4_1_LITE_NPU : BACKEND_AUTO;
             case BACKEND_FSR4_1_LITE_GPU:
             case "fsr412_lite_gpu":
-                return BACKEND_FSR4_1_LITE_GPU;
+                return ENABLE_DEPRECATED_FSR41 ? BACKEND_FSR4_1_LITE_GPU : BACKEND_AUTO;
             default:
                 return BACKEND_AUTO;
         }
@@ -677,7 +679,7 @@ public final class Fsr4NpuManager {
 
     public static void setLiveEnabled(ImageFs imageFs, boolean enabled) {
         writeLiveCtrl(imageFs, enabled,
-                readLiveEngine(imageFs, BACKEND_FSR4_1_LITE_GPU),
+                readLiveEngine(imageFs, BACKEND_AUTO),
                 readLiveNpuSync(imageFs, SYNC_ASYNC),
                 readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT),
                 readLiveFpsLimit(imageFs, 0));
@@ -692,7 +694,7 @@ public final class Fsr4NpuManager {
 
     public static void setLiveNpuSync(ImageFs imageFs, String npuSync) {
         writeLiveCtrl(imageFs, isLiveEnabled(imageFs),
-                readLiveEngine(imageFs, BACKEND_FSR4_1_LITE_GPU),
+                readLiveEngine(imageFs, BACKEND_AUTO),
                 npuSync,
                 readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT),
                 readLiveFpsLimit(imageFs, 0));
@@ -700,7 +702,7 @@ public final class Fsr4NpuManager {
 
     public static void setLiveSharpnessPct(ImageFs imageFs, int sharpnessPct) {
         writeLiveCtrl(imageFs, isLiveEnabled(imageFs),
-                readLiveEngine(imageFs, BACKEND_FSR4_1_LITE_GPU),
+                readLiveEngine(imageFs, BACKEND_AUTO),
                 readLiveNpuSync(imageFs, SYNC_ASYNC),
                 sharpnessPct,
                 readLiveFpsLimit(imageFs, 0));
@@ -708,7 +710,7 @@ public final class Fsr4NpuManager {
 
     public static void setLiveFpsLimit(ImageFs imageFs, int fpsLimit) {
         writeLiveCtrl(imageFs, isLiveEnabled(imageFs),
-                readLiveEngine(imageFs, BACKEND_FSR4_1_LITE_GPU),
+                readLiveEngine(imageFs, BACKEND_AUTO),
                 readLiveNpuSync(imageFs, SYNC_ASYNC),
                 readLiveSharpnessPct(imageFs, DEFAULT_SHARPNESS_PCT),
                 fpsLimit);

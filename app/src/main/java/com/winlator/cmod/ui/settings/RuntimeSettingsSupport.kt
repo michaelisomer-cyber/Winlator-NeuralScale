@@ -96,8 +96,7 @@ internal data class DriverOption(
     val id: String,
     val label: String,
     val installed: Boolean,
-    val remoteUrl: String? = null,
-    val remark: String = ""
+    val remoteUrl: String? = null
 )
 internal data class WineRuntimeOption(
     val id: String,
@@ -253,12 +252,7 @@ internal suspend fun loadSettingsCatalog(
 
     context.resources.getStringArray(R.array.wrapper_graphics_driver_version_entries).forEach { version ->
         if (version.equals("System", ignoreCase = true) || GPUInformation.isDriverSupported(version, context)) {
-            val remark = if (version.equals("System", ignoreCase = true)) {
-                "Stock device Vulkan driver (recommended for FSR 4.1 NPU)"
-            } else {
-                RemoteDriverCatalog.remarkForDriver(version)
-            }
-            driverOptions[version.lowercase()] = DriverOption(version, version, true, null, remark)
+            driverOptions[version.lowercase()] = DriverOption(version, version, true)
         }
     }
     runCatching { adreno.enumerateRendererDrivers() }.getOrNull().orEmpty().forEach { id ->
@@ -267,7 +261,7 @@ internal suspend fun loadSettingsCatalog(
             .joinToString(" ")
             .ifBlank { id }
         rendererDrivers[id] = label
-        driverOptions[id.lowercase()] = DriverOption(id, label, true, null, RemoteDriverCatalog.remarkForDriver(label))
+        driverOptions[id.lowercase()] = DriverOption(id, label, true)
     }
     runCatching { RemoteDriverCatalog.load(context) }.getOrNull().orEmpty().forEach { remote ->
         val alreadyInstalled = driverOptions.values.any {
@@ -275,12 +269,11 @@ internal suspend fun loadSettingsCatalog(
         }
         if (!alreadyInstalled) {
             driverOptions["remote:${remote.name}:${remote.url}"] =
-                DriverOption(remote.name, remote.name, false, remote.url, remote.remark)
+                DriverOption(remote.name, remote.name, false, remote.url)
         }
     }
     if (selectedDriver.isNotBlank() && driverOptions.values.none { it.id.equals(selectedDriver, ignoreCase = true) }) {
-        driverOptions["selected:${selectedDriver.lowercase()}"] =
-            DriverOption(selectedDriver, selectedDriver, true, null, RemoteDriverCatalog.remarkForDriver(selectedDriver))
+        driverOptions["selected:${selectedDriver.lowercase()}"] = DriverOption(selectedDriver, selectedDriver, true)
     }
 
     SettingsCatalog(
@@ -700,15 +693,6 @@ internal fun SettingDriverChoice(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (!selectedOption?.remark.isNullOrBlank()) {
-                        Text(
-                            selectedOption!!.remark,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
                 Icon(Icons.Outlined.KeyboardArrowDown, null)
             }
@@ -716,40 +700,15 @@ internal fun SettingDriverChoice(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.widthIn(min = 280.dp, max = 480.dp).heightIn(max = 580.dp)
+            modifier = Modifier.widthIn(min = 260.dp, max = 460.dp).heightIn(max = 500.dp)
         ) {
             options.forEach { option ->
                 val busy = "driver:${option.remoteUrl ?: option.id}" in installing
                 DropdownMenuItem(
                     text = {
-                        Column(Modifier.padding(vertical = 2.dp)) {
-                            Text(
-                                option.label,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (option.installed) 1f else .82f),
-                                fontWeight = if (option.installed) FontWeight.Medium else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (option.remark.isNotBlank()) {
-                                Text(
-                                    option.remark,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (option.remark.startsWith("Android 15/16")) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (!option.installed) {
-                                Text(
-                                    if (busy) uiStr(R.string.ui_downloading) else "${uiStr(R.string.ui_download_2)} \u2022 Tap to install",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.tertiary
-                                )
-                            }
+                        Column {
+                            Text(option.label, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (option.installed) 1f else .52f))
+                            if (!option.installed) Text(if (busy) uiStr(R.string.ui_downloading) else uiStr(R.string.ui_download_2), style = MaterialTheme.typography.labelSmall)
                         }
                     },
                     trailingIcon = {

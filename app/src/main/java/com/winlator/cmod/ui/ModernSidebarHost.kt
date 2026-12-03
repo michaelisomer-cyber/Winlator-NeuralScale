@@ -389,14 +389,6 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
         listOf(
             com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR3_GPU to "FSR 3.1",
             com.winlator.cmod.core.Fsr4NpuManager.BACKEND_SGSR2_GPU to "Snapdragon GSR 2"
-        ),
-        listOf(
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU to "4.1 Lite NPU",
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU to "4.1 Lite GPU"
-        ),
-        listOf(
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU to "4.1 Full NPU",
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU to "4.1 Full GPU"
         )
     )
 
@@ -479,7 +471,7 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            "Recommended with capped FPS ($liveFpsCap FPS): steps to FSR 3.1 near ~42\u00b0C before OEM throttling; climbs back at \u226439.5\u00b0C.",
+                            "Recommended with capped FPS ($liveFpsCap FPS): steps to Snapdragon GSR 2 near ~42\u00b0C before OEM throttling; climbs back to FSR 3.1 at \u226439.5\u00b0C.",
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -495,8 +487,8 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
                 }
             }
 
-            // Live NPU Sync vs Async selector (shown for NPU backends)
-            if (isNpuBackend) {
+            // Live NPU Sync vs Async selector (hidden while FSR 4.1 NPU is deprecated/disabled)
+            if (com.winlator.cmod.core.Fsr4NpuManager.ENABLE_DEPRECATED_FSR41 && isNpuBackend) {
                 val isSync = status.npuSync == com.winlator.cmod.core.Fsr4NpuManager.SYNC_SYNC
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(

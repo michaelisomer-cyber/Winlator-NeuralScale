@@ -27,6 +27,13 @@
 #define F4_LOGW(...) __android_log_print(ANDROID_LOG_WARN, F4_TAG, __VA_ARGS__)
 #define F4_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, F4_TAG, __VA_ARGS__)
 
+// Deprecated/disabled at runtime: FSR 4.1 (Full & Lite, NPU & GPU) suffers from severe
+// moving-object temporal ghosting (double-image afterimages) on DLSS/NGX games due to
+// motion-vector scale/flag mismatches and single-variant prepass shaders lacking a reactive
+// mask. The full NPU/GPU implementation & assets are preserved in the repository for future
+// investigation; flip to 1 only for developer testing.
+#define WL_ENABLE_DEPRECATED_FSR41 0
+
 // Smart Automatic mode tuning constants
 #define AUTO_EVAL_WINDOW_NS       30000000000LL /* 30 s active gameplay average before switching */
 #define AUTO_UPGRADE_COOLDOWN_NS  60000000000LL /* 60 s dwell after any downgrade before climbing back up */
@@ -229,6 +236,14 @@ static void auto_reset_window_locked(WlFsr4Pipeline *p) {
 
 static int auto_allowed(const WlFsr4Pipeline *p, int backend, int has_supported_npu) {
     if (p->auto_failed_mask & (1u << (uint32_t)backend)) return 0;
+#if !WL_ENABLE_DEPRECATED_FSR41
+    if (backend == WL_FSR_BACKEND_FSR4_1_FULL_NPU ||
+        backend == WL_FSR_BACKEND_FSR4_1_FULL_GPU ||
+        backend == WL_FSR_BACKEND_FSR4_1_LITE_NPU ||
+        backend == WL_FSR_BACKEND_FSR4_1_LITE_GPU) {
+        return 0;
+    }
+#endif
     if ((backend == WL_FSR_BACKEND_FSR4_1_LITE_NPU || backend == WL_FSR_BACKEND_FSR4_1_FULL_NPU) && !has_supported_npu) {
         return 0;
     }
@@ -354,10 +369,15 @@ static void auto_select_backend(WlFsr4Pipeline *p, int fps_limit, int has_suppor
                     cur == WL_FSR_BACKEND_FSR4_1_LITE_NPU || cur == WL_FSR_BACKEND_FSR4_1_LITE_GPU) {
                     // Proactively drop to FSR 3.1 GPU ~1.5-2C before OEM 44C clock cliff (0 W NPU + lower GPU)
                     next = WL_FSR_BACKEND_FSR3_GPU;
-                } else if (cur == WL_FSR_BACKEND_FSR3_GPU && is_severe &&
+                } else if (cur == WL_FSR_BACKEND_FSR3_GPU &&
                            auto_allowed(p, WL_FSR_BACKEND_SGSR2_GPU, has_supported_npu)) {
-                    // Still climbing near severe threshold -> drop to lowest-power SGSR 2
+                    // Proactively drop to lowest-power Snapdragon GSR 2 ~1.5-2C before OEM clock cliff
+#if WL_ENABLE_DEPRECATED_FSR41
+                    if (is_severe) next = WL_FSR_BACKEND_SGSR2_GPU;
+#else
+                    (void)is_severe;
                     next = WL_FSR_BACKEND_SGSR2_GPU;
+#endif
                 }
                 if (next != cur) {
                     F4_LOGI("Auto anti-throttling proactive cool (30s hot: headroom=%.2f batt=%.1fC cap=%d): %s -> %s",
@@ -866,16 +886,26 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
         auto_select_backend(p, fps_limit, has_supported_npu,
                             anti_throttle, thermal_headroom, batt_temp_c,
                             &backend, &npu_sync, &thermal_cooling);
-    } else if (backend != WL_FSR_BACKEND_FSR3_GPU &&
-               backend != WL_FSR_BACKEND_SGSR2_GPU &&
-               backend != WL_FSR_BACKEND_FSR4_1_LITE_NPU &&
-               backend != WL_FSR_BACKEND_FSR4_1_LITE_GPU &&
-               backend != WL_FSR_BACKEND_FSR4_1_FULL_NPU &&
-               backend != WL_FSR_BACKEND_FSR4_1_FULL_GPU) {
-        // Normalize any legacy backend ID cleanly
-        backend = (backend == WL_FSR_BACKEND_FSR4_0_NPU)
-                  ? WL_FSR_BACKEND_FSR4_1_LITE_NPU
-                  : WL_FSR_BACKEND_FSR3_GPU;
+    } else {
+#if !WL_ENABLE_DEPRECATED_FSR41
+        if (backend == WL_FSR_BACKEND_FSR4_1_FULL_NPU ||
+            backend == WL_FSR_BACKEND_FSR4_1_FULL_GPU ||
+            backend == WL_FSR_BACKEND_FSR4_1_LITE_NPU ||
+            backend == WL_FSR_BACKEND_FSR4_1_LITE_GPU ||
+            backend == WL_FSR_BACKEND_FSR4_0_NPU) {
+            backend = WL_FSR_BACKEND_FSR3_GPU;
+            npu_sync = 0;
+        }
+#endif
+        if (backend != WL_FSR_BACKEND_FSR3_GPU &&
+            backend != WL_FSR_BACKEND_SGSR2_GPU &&
+            backend != WL_FSR_BACKEND_FSR4_1_LITE_NPU &&
+            backend != WL_FSR_BACKEND_FSR4_1_LITE_GPU &&
+            backend != WL_FSR_BACKEND_FSR4_1_FULL_NPU &&
+            backend != WL_FSR_BACKEND_FSR4_1_FULL_GPU) {
+            // Normalize any legacy backend ID cleanly
+            backend = WL_FSR_BACKEND_FSR3_GPU;
+        }
     }
 
     // Handle live backend switching with clean history reset (no ghost frames on mode change)
