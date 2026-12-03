@@ -415,19 +415,20 @@ static int apply_power_profile(qnn_rt *rt, const char *mode) {
     if (rt->perf->createPowerConfigId(0, 0, &rt->power_id) != QNN_SUCCESS_CODE) return -1;
     rt->has_power_id = 1;
 
-    // Gaming-aware Hexagon HTP power profiles:
+    // Gaming-aware Hexagon HTP power profiles (race-to-sleep!):
     //  - low      : micro-sleep ON (sleepDisable=0), 200 us latency,   0 us RPC poll, SVS2 min -> SVS target (coolest for 30 FPS)
-    //  - balanced : micro-sleep ON (sleepDisable=0), 100 us latency, 250 us RPC poll, PERF @ NOM target (crisp wakeup + idle sleep)
-    //  - turbo    : micro-sleep ON (sleepDisable=0), 100 us latency, 1000 us poll,    PERF @ TURBO target (fast + idle sleep)
-    //  - burst    : pinned awake  (sleepDisable=1),  100 us latency, 9999 us poll,    PERF @ MAX target (benchmark mode)
+    //  - balanced : micro-sleep ON (sleepDisable=0), 100 us latency, 350 us RPC poll, SVS2 min -> NOM target / TURBO max (fast finish + idle sleep!)
+    //  - turbo    : micro-sleep ON (sleepDisable=0), 100 us latency, 1000 us poll,    SVS min  -> TURBO target / MAX max (fast + idle sleep)
+    //  - burst    : pinned awake  (sleepDisable=1),  100 us latency, 9999 us poll,    MAX pinned (benchmark mode)
     uint32_t dcvs_mode     = QNN_HTP_POWERMODE_PERF;
     uint32_t sleep_disable = 0u;
     uint32_t sleep_lat_us  = 100u;
-    uint32_t rpc_poll_us   = 250u;
+    uint32_t rpc_poll_us   = 350u;
     uint32_t min_corner    = QNN_HTP_VCORNER_SVS2;
     uint32_t tgt_corner    = QNN_HTP_VCORNER_NOM;
+    uint32_t max_corner    = QNN_HTP_VCORNER_TURBO;
     uint32_t hmx_min       = QNN_HTP_EXP_VCORNER_LOW_SVS;
-    uint32_t hmx_tgt       = QNN_HTP_EXP_VCORNER_NOM;
+    uint32_t hmx_tgt       = QNN_HTP_EXP_VCORNER_TUR;
     uint32_t hmx_perf      = QNN_HTP_CLK_PERF_HIGH;
 
     if (mode && !strcmp(mode, "burst")) {
@@ -437,6 +438,7 @@ static int apply_power_profile(qnn_rt *rt, const char *mode) {
         rpc_poll_us   = 9999u;
         min_corner    = QNN_HTP_VCORNER_MAX;
         tgt_corner    = QNN_HTP_VCORNER_MAX;
+        max_corner    = QNN_HTP_VCORNER_MAX;
         hmx_min       = QNN_HTP_EXP_VCORNER_MAX;
         hmx_tgt       = QNN_HTP_EXP_VCORNER_MAX;
     } else if (mode && !strcmp(mode, "turbo")) {
@@ -446,6 +448,7 @@ static int apply_power_profile(qnn_rt *rt, const char *mode) {
         rpc_poll_us   = 1000u;
         min_corner    = QNN_HTP_VCORNER_SVS;
         tgt_corner    = QNN_HTP_VCORNER_TURBO;
+        max_corner    = QNN_HTP_VCORNER_MAX;
         hmx_min       = QNN_HTP_EXP_VCORNER_SVS;
         hmx_tgt       = QNN_HTP_EXP_VCORNER_TUR;
     } else if (mode && !strcmp(mode, "low")) {
@@ -455,6 +458,7 @@ static int apply_power_profile(qnn_rt *rt, const char *mode) {
         rpc_poll_us   = 0u;
         min_corner    = QNN_HTP_VCORNER_SVS2;
         tgt_corner    = QNN_HTP_VCORNER_SVS;
+        max_corner    = QNN_HTP_VCORNER_NOM;
         hmx_min       = QNN_HTP_EXP_VCORNER_LOW_SVS;
         hmx_tgt       = QNN_HTP_EXP_VCORNER_SVS;
         hmx_perf      = QNN_HTP_CLK_PERF_LOW;
@@ -471,11 +475,11 @@ static int apply_power_profile(qnn_rt *rt, const char *mode) {
     dcvs.dcvsV3Config.setBusParams = 1;
     dcvs.dcvsV3Config.busVoltageCornerMin = min_corner;
     dcvs.dcvsV3Config.busVoltageCornerTarget = tgt_corner;
-    dcvs.dcvsV3Config.busVoltageCornerMax = tgt_corner;
+    dcvs.dcvsV3Config.busVoltageCornerMax = max_corner;
     dcvs.dcvsV3Config.setCoreParams = 1;
     dcvs.dcvsV3Config.coreVoltageCornerMin = min_corner;
     dcvs.dcvsV3Config.coreVoltageCornerTarget = tgt_corner;
-    dcvs.dcvsV3Config.coreVoltageCornerMax = tgt_corner;
+    dcvs.dcvsV3Config.coreVoltageCornerMax = max_corner;
 
     memset(&lat, 0, sizeof lat);
     lat.option = QNN_HTP_POWER_OPT_RPC_CONTROL_LATENCY;
@@ -1255,7 +1259,7 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
             params[nparams].paramType = QNN_PARAMTYPE_SCALAR;
             params[nparams].name = "group";
             params[nparams].scalarParam.dataType = QNN_DATATYPE_UINT_32;
-            params[nparams].scalarParam.uint32Value = 1u;
+            params[nparams].scalarParam.uint32Value = od.p2 ? od.p2 : 1u;
             nparams++;
         } else if (od.op_type == WPK_OP_RELU) {
             type_name = "Relu";

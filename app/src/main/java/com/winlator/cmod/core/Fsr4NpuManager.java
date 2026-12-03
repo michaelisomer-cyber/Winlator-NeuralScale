@@ -60,7 +60,7 @@ public final class Fsr4NpuManager {
     public static final String SYNC_SYNC  = "sync";
     public static final int DEFAULT_SHARPNESS_PCT = 55;
 
-    private static final String SHADER_PACK_VERSION = "v10_neuralscale_411full_npu";
+    private static final String SHADER_PACK_VERSION = "v11_neuralscale_411full_opt";
 
     public static final String LAYER_NAME = "VK_LAYER_WINLATOR_fsr4_npu";
     public static final String LAYER_SO   = "libVkLayer_winlator_fsr4_npu.so";

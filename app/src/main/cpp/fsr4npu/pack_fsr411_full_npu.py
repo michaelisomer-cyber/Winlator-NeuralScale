@@ -239,40 +239,65 @@ def emit_gblk(gp: ZcGraphPacker, v: dict, y_id: int, use_s8: bool) -> int:
 
 
 def emit_hblk(gp: ZcGraphPacker, v: dict, y_pair, use_s8: bool):
-    if isinstance(y_pair, int):
+    """32-ch block (p09, p11, p21, p23): keep unified 32-ch tensor whenever lo & hi share scale & residual ratio!"""
+    unified_in = isinstance(y_pair, int)
+    if unified_in:
         y_lo = gp.slice_ch(y_pair, 0, 16, use_s8=use_s8)
         y_hi = gp.slice_ch(y_pair, 16, 32, use_s8=use_s8)
     else:
         y_lo, y_hi = y_pair
     s_lo = gp.tensors[y_lo]["scale"]
+    s_hi = gp.tensors[y_hi]["scale"]
+    # Match h's scale to y_hi's scale so Concat(h, y_hi) -> single unified full-width 32->64 HMX Conv2d (0 split)!
     h = gp.conv2d_exact(y_lo, v["w1"].astype(np.int8), v["b1"].astype(np.int32),
-                        s_w=(2.0 ** -v["s1"]) / s_lo, s_out=1.0, stride=1, pad=1, use_s8=use_s8)
+                        s_w=(s_hi * (2.0 ** -v["s1"])) / s_lo, s_out=s_hi, stride=1, pad=1, use_s8=use_s8)
     m_pre = emit_conv_from_pair(gp, (h, y_hi), v["w2"], v["b2"], v["s2"], s_out=1.0, stride=1, pad=0, use_s8=use_s8)
     m = gp.relu(m_pre, use_s8=use_s8)
-    out_lo = emit_res_add(gp, m, y_lo, v["w3"][:16], v["b3"][:16], int(v["sf"][0]), int(v["R"][0]), use_s8)
-    out_hi = emit_res_add(gp, m, y_hi, v["w3"][16:], v["b3"][16:], int(v["sf"][16]), int(v["R"][16]), use_s8)
+
+    sf_lo, R_lo = int(v["sf"][0]), int(v["R"][0])
+    sf_hi, R_hi = int(v["sf"][16]), int(v["R"][16])
+    # Fast full-width 32-ch HMX path when input is unified and lo/hi have identical (sf, R)!
+    if unified_in and sf_lo == sf_hi and R_lo == R_hi:
+        return emit_res_add(gp, m, y_pair, v["w3"], v["b3"], sf_lo, R_lo, use_s8)
+
+    out_lo = emit_res_add(gp, m, y_lo, v["w3"][:16], v["b3"][:16], sf_lo, R_lo, use_s8)
+    out_hi = emit_res_add(gp, m, y_hi, v["w3"][16:], v["b3"][16:], sf_hi, R_hi, use_s8)
+    # Re-unify immediately whenever out_lo & out_hi land on the same scale (e.g., p11 -> E2)!
+    s_olo = gp.tensors[out_lo]["scale"]
+    s_ohi = gp.tensors[out_hi]["scale"]
+    if abs(s_olo - s_ohi) < 1e-12:
+        return gp.concat_c(out_lo, out_hi, s_out=s_olo, use_s8=use_s8)
     return (out_lo, out_hi)
 
 
 def emit_iblk(gp: ZcGraphPacker, v: dict, y_pair, use_s8: bool):
-    if isinstance(y_pair, int):
+    """64-ch bottleneck block (p15, p17, p19): native group=2 3x3 conv + full-width 64-ch HMX residual when unified!"""
+    unified_in = isinstance(y_pair, int)
+    if unified_in:
         y_lo = gp.slice_ch(y_pair, 0, 32, use_s8=use_s8)
         y_hi = gp.slice_ch(y_pair, 32, 64, use_s8=use_s8)
     else:
         y_lo, y_hi = y_pair
-    # Grouped(2) 3x3 on y_lo (32ch = 16ch group 0 + 16ch group 1) -> exact 2 x (16->16) convs + Concat!
-    y_g0 = gp.slice_ch(y_lo, 0, 16, use_s8=use_s8)
-    y_g1 = gp.slice_ch(y_lo, 16, 32, use_s8=use_s8)
     s_lo = gp.tensors[y_lo]["scale"]
-    h0 = gp.conv2d_exact(y_g0, v["w1"][:16].astype(np.int8), v["b1"][:16].astype(np.int32),
-                         s_w=(2.0 ** -v["s1"]) / s_lo, s_out=1.0, stride=1, pad=1, use_s8=use_s8)
-    h1 = gp.conv2d_exact(y_g1, v["w1"][16:].astype(np.int8), v["b1"][16:].astype(np.int32),
-                         s_w=(2.0 ** -v["s1"]) / s_lo, s_out=1.0, stride=1, pad=1, use_s8=use_s8)
-    h = gp.concat_c(h0, h1, s_out=1.0, use_s8=use_s8)
+    s_hi = gp.tensors[y_hi]["scale"]
+    # Native QNN Conv2d group=2 + scale matched to y_hi so Concat(h, y_hi) -> single full-width 64->128 HMX Conv2d!
+    h = gp.conv2d_exact(y_lo, v["w1"].astype(np.int8), v["b1"].astype(np.int32),
+                        s_w=(s_hi * (2.0 ** -v["s1"])) / s_lo, s_out=s_hi, stride=1, pad=1, use_s8=use_s8, group=2)
     m_pre = emit_conv_from_pair(gp, (h, y_hi), v["w2"], v["b2"], v["s2"], s_out=1.0, stride=1, pad=0, use_s8=use_s8)
     m = gp.relu(m_pre, use_s8=use_s8)
-    out_lo = emit_res_add(gp, m, y_lo, v["w3"][:32], v["b3"][:32], int(v["sf"][0]), int(v["R"][0]), use_s8)
-    out_hi = emit_res_add(gp, m, y_hi, v["w3"][32:], v["b3"][32:], int(v["sf"][32]), int(v["R"][32]), use_s8)
+
+    sf_lo, R_lo = int(v["sf"][0]), int(v["R"][0])
+    sf_hi, R_hi = int(v["sf"][32]), int(v["R"][32])
+    if unified_in and sf_lo == sf_hi and R_lo == R_hi:
+        return emit_res_add(gp, m, y_pair, v["w3"], v["b3"], sf_lo, R_lo, use_s8)
+
+    out_lo = emit_res_add(gp, m, y_lo, v["w3"][:32], v["b3"][:32], sf_lo, R_lo, use_s8)
+    out_hi = emit_res_add(gp, m, y_hi, v["w3"][32:], v["b3"][32:], sf_hi, R_hi, use_s8)
+    # Re-unify immediately whenever out_lo & out_hi land on the same scale (e.g., p17 -> F2)!
+    s_olo = gp.tensors[out_lo]["scale"]
+    s_ohi = gp.tensors[out_hi]["scale"]
+    if abs(s_olo - s_ohi) < 1e-12:
+        return gp.concat_c(out_lo, out_hi, s_out=s_olo, use_s8=use_s8)
     return (out_lo, out_hi)
 
 
@@ -485,7 +510,8 @@ def verify_against_shader_ref(L: dict, gp: ZcGraphPacker):
             x, w, b = ins[0][0].astype(np.int64), ins[1].transpose(3, 2, 0, 1).astype(np.int64), ins[2].astype(np.int64)
             s_x = gp.tensors[o["in_ids"][0]]["scale"]
             s_w = gp.tensors[o["in_ids"][1]]["scale"]
-            acc = ref_conv(x, w, b, stride=o["p0"], pad=o["p1"], group=1)
+            grp = o["p2"] if o["p2"] > 0 else 1
+            acc = ref_conv(x, w, b, stride=o["p0"], pad=o["p1"], group=grp)
             real = acc * (s_x * s_w)
             vals[o["out_id"]] = np.clip(np.rint(real / s_out), -128, 127).astype(np.int8)[None, ...]
         elif ot == OP_ADD:

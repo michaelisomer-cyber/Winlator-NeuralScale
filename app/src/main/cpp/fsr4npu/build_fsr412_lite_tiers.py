@@ -315,18 +315,18 @@ class ZcGraphPacker:
         return self.add_act_u8(h, w, c, scale, kind=TK_NATIVE if out_kind is None else out_kind)
 
     def conv2d_exact(self, x_id, w_oihw: np.ndarray, b_i32: np.ndarray, s_w: float,
-                     s_out: float, stride=1, pad=0, out_kind=None, use_s8: bool = False):
+                     s_out: float, stride=1, pad=0, out_kind=None, use_s8: bool = False, group: int = 1):
         xt = self.tensors[x_id]
         _, H, W, Cin = xt["dims"]
         Co, Ci_w, kH, kW = w_oihw.shape
-        assert Ci_w == Cin
+        assert Ci_w * group == Cin, f"Conv2d Cin mismatch: {Ci_w}*{group} != {Cin}"
         w_hwio = np.ascontiguousarray(w_oihw.transpose(2, 3, 1, 0), dtype=np.int8)
         w_id = self.add_static_w_hwio(w_hwio, s_w, use_s8=use_s8)
         b_id = self.add_static_bias_s32_exact(b_i32, xt["scale"], s_w)
         Ho = (H + 2 * pad - kH) // stride + 1
         Wo = (W + 2 * pad - kW) // stride + 1
         y_id = self._add_act(Ho, Wo, Co, s_out, use_s8=use_s8, out_kind=out_kind)
-        return self.emit_op(OP_CONV2D, [x_id, w_id, b_id], y_id, stride, pad)
+        return self.emit_op(OP_CONV2D, [x_id, w_id, b_id], y_id, stride, pad, group)
 
     def relu(self, x_id, use_s8: bool = False):
         xt = self.tensors[x_id]

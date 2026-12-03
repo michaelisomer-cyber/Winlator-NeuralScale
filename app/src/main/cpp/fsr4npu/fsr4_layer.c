@@ -25,6 +25,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/system_properties.h>
 
 #include "fsr4_seam_proto.h"
 #include "fsr4_pipeline.h"
@@ -191,15 +192,27 @@ static volatile int g_rdr2_scan_done = 0;
 
 static int detect_supported_npu(const char *gpu_name) {
     // Supported out-of-the-box Hexagon HTP NPU devices:
-    //   - Snapdragon 8 Elite Gen 5 (Adreno 840 -> Hexagon HTP v81)
-    //   - Snapdragon 8 Elite       (Adreno 830 -> Hexagon HTP v79)
-    int is_elite_gpu = 0;
-    if (gpu_name && strcasestr(gpu_name, "adreno")) {
-        if (strstr(gpu_name, "840") || strstr(gpu_name, "830")) {
-            is_elite_gpu = 1;
+    //   - Snapdragon 8 Elite Gen 5 (SM8850 / canoe / Adreno 840 -> Hexagon HTP v81)
+    //   - Snapdragon 8 Elite       (SM8750 / sun   / Adreno 830 -> Hexagon HTP v79)
+    // Check Android SoC system properties FIRST so Wrapper/Turnip/RTX-2060 spoofing never hides the NPU!
+    int is_elite_hw = 0;
+    char prop[PROP_VALUE_MAX];
+    const char *prop_keys[4] = { "ro.soc.model", "ro.board.platform", "ro.hardware.chipname", "ro.product.board" };
+    for (int i = 0; i < 4 && !is_elite_hw; i++) {
+        prop[0] = '\0';
+        if (__system_property_get(prop_keys[i], prop) > 0) {
+            if (strcasestr(prop, "sm8850") || strcasestr(prop, "sm8750") ||
+                strcasestr(prop, "canoe")  || !strcasecmp(prop, "sun")) {
+                is_elite_hw = 1;
+            }
         }
     }
-    if (!is_elite_gpu) return 0;
+    if (!is_elite_hw && gpu_name && strcasestr(gpu_name, "adreno")) {
+        if (strstr(gpu_name, "840") || strstr(gpu_name, "830")) {
+            is_elite_hw = 1;
+        }
+    }
+    if (!is_elite_hw) return 0;
 
     const char *dir = getenv("WINLATOR_FSR4_DIR");
     if (!dir || !*dir) dir = getenv("DM_FSR4_DIR");

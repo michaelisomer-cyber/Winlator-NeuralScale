@@ -470,17 +470,17 @@ static void *f411_npu_init_worker(void *arg) {
         (uint64_t)WL_FSR411_FULL_OUT_OFFSET,
         (uint64_t)WL_FSR411_FULL_SLOT_STRIDE + (uint64_t)WL_FSR411_FULL_OUT_OFFSET
     };
-    const char *used_graph = "S8 (0 Convert ops)";
+    const char *used_graph = "S8-v2 (unified HMX)";
     wl_fsr4_qnn *q = wl_fsr4_qnn_init_wpack_layout(
         p->dir, "fsr411_full/performance/fsr411_full_zc_s8.wpack",
-        "v81/fsr411_full_zc_s8_cache.bin", "fsr411_full_zc_s8",
+        "v81/fsr411_full_zc_s8_v2_cache.bin", "fsr411_full_zc_s8_v2",
         p->power_mode, WL_FSR411_FULL_AHB_BYTES, in_offs, out_offs);
     if (!q) {
         F411_LOGW("FSR 4.1.1 Full native S8 NPU graph failed (%s); falling back to ZC U8 graph", wl_fsr4_qnn_last_error());
-        used_graph = "U8 fallback";
+        used_graph = "U8-v2 fallback";
         q = wl_fsr4_qnn_init_wpack_layout(
             p->dir, "fsr411_full/performance/fsr411_full_zc_i8.wpack",
-            "v81/fsr411_full_zc_i8_cache.bin", "fsr411_full_zc_i8",
+            "v81/fsr411_full_zc_i8_v2_cache.bin", "fsr411_full_zc_i8_v2",
             p->power_mode, WL_FSR411_FULL_AHB_BYTES, in_offs, out_offs);
     }
     if (!q) {
