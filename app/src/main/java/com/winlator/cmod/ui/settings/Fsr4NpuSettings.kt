@@ -27,9 +27,11 @@ private const val PRIMARY_FSR4_1_FULL_GPU = "fsr4_1_full_gpu"
 
 private val primaryBackendEntries = linkedMapOf(
     PRIMARY_OFF to "Off (Normal Device \u2014 No Spoof)",
-    PRIMARY_AUTO to "Automatic (Smart \u2022 30s FPS/Cap)",
+    PRIMARY_AUTO to "Automatic (Smart \u2022 30s FPS/Power/Cap)",
     PRIMARY_FSR3_GPU to "FSR 3.1 (GPU \u2022 Safe Default)",
-    PRIMARY_SGSR2_GPU to "Snapdragon GSR 2 (Adreno GPU \u2022 Fastest)"
+    PRIMARY_SGSR2_GPU to "Snapdragon GSR 2 (Adreno GPU \u2022 Fastest)",
+    PRIMARY_FSR4_1_LITE_NPU to "FSR 4.1.2 Lite (Hexagon NPU)",
+    PRIMARY_FSR4_1_LITE_GPU to "FSR 4.1.2 Lite (Adreno GPU)"
 )
 
 private val npuSyncEntries = linkedMapOf(
@@ -100,13 +102,18 @@ fun Fsr4NpuSettingsCard(
         !enabled ->
             "Normal device mode \u2014 upscaler bridge disabled, no GPU spoofing, and original Wine prefix restored."
         isAuto ->
-            "Smart Automatic (30s adaptive): starts on FSR 3.1 GPU and adapts over 30-second averages between FSR 3.1 and Snapdragon GSR 2 (with optional proactive Anti-Throttling when FPS is capped). FSR 4.1 NPU/GPU modes are currently deprecated and disabled due to moving-object ghosting."
+            if (hasNpuHw)
+                "Smart Automatic (Hexagon NPU detected): starts on FSR 4.1.2 Lite NPU (Sync when capped, Async uncapped) and adapts over 30-second averages across Lite NPU, FSR 3.1, and SGSR 2 with loop-proof blacklisting."
+            else
+                "Smart Automatic (GPU-only device): never enables NPU; starts safely on FSR 3.1 GPU and adapts over 30-second averages across SGSR 2, FSR 3.1, and Lite GPU."
         normBackend == Fsr4NpuManager.BACKEND_FSR3_GPU ->
-            "AMD FSR 3.1 temporal upscaling directly on Adreno GPU (zero handoff latency, RDR2 DLSS exposure/reactive/subrect fixed)."
+            "AMD FSR 3.1 temporal upscaling directly on Adreno GPU (0 NPU W, zero handoff latency, RDR2 DLSS exposure/reactive/subrect fixed)."
         normBackend == Fsr4NpuManager.BACKEND_SGSR2_GPU ->
             "Qualcomm Snapdragon Game Super Resolution 2 (3-pass CS) on Adreno GPU \u2014 packed 32-bit YCoCg bandwidth, lowest GPU frame time."
+        normBackend == Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU ->
+            "AMD FSR 4.1.2 Lite INT8 on Hexagon HTP NPU \u2014 zero-copy AHB native S8 graph, inter-frame micro-sleep, direct output write."
         else ->
-            "AMD FSR 3.1 temporal upscaling directly on Adreno GPU."
+            "AMD FSR 4.1.2 Lite INT8 pure Vulkan DP4a compute on Adreno GPU \u2014 direct output write, SPD skip, native Adreno waves."
     }
 
     SettingsCard {
@@ -155,7 +162,7 @@ fun Fsr4NpuSettingsCard(
                         onChanged = onAntiThrottleChanged
                     )
                     Text(
-                        "Recommended with capped FPS ($fpsLimit FPS): proactively steps to Snapdragon GSR 2 near ~42\u00b0C before OEM clock throttling and climbs back to FSR 3.1 at \u226439.5\u00b0C.",
+                        "Recommended with capped FPS ($fpsLimit FPS): proactively steps to FSR 3.1 near ~42\u00b0C before OEM clock throttling and climbs back at \u226439.5\u00b0C.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
@@ -169,7 +176,7 @@ fun Fsr4NpuSettingsCard(
                     )
                 }
             }
-            if (Fsr4NpuManager.ENABLE_DEPRECATED_FSR41 && isNpu) {
+            if (isNpu) {
                 SettingsDivider()
                 SettingMappedChoice(
                     label = "NPU Sync Mode",
@@ -178,7 +185,7 @@ fun Fsr4NpuSettingsCard(
                     onSelectedId = { onNpuSyncChanged(Fsr4NpuManager.normalizeNpuSync(it)) }
                 )
             }
-            if (Fsr4NpuManager.ENABLE_DEPRECATED_FSR41 && (isNpu || (isAuto && hasNpuHw))) {
+            if (isNpu || (isAuto && hasNpuHw)) {
                 SettingsDivider()
                 SettingMappedChoice(
                     label = "Hexagon NPU Power Profile",

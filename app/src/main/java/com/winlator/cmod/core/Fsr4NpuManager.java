@@ -47,8 +47,8 @@ public final class Fsr4NpuManager {
     public static final String BACKEND_AUTO            = "auto";
     public static final String BACKEND_FSR3_GPU        = "fsr3_gpu";
     public static final String BACKEND_SGSR2_GPU       = "sgsr2_gpu";
-    /** Deprecated & disabled at runtime due to severe moving-object temporal ghosting; code/assets kept in repo. */
-    public static final boolean ENABLE_DEPRECATED_FSR41 = false;
+    /** Deprecated & disabled at runtime: FSR 4.1.1 Full (NPU & GPU) due to moving-object ghosting; FSR 4.1.2 Lite remains active. */
+    public static final boolean ENABLE_DEPRECATED_FSR411_FULL = false;
     public static final String BACKEND_FSR4_1_LITE_NPU = "fsr4_1_lite_npu";
     public static final String BACKEND_FSR4_1_LITE_GPU = "fsr4_1_lite_gpu";
     public static final String BACKEND_FSR4_1_FULL_NPU = "fsr4_1_full_npu";
@@ -281,21 +281,21 @@ public final class Fsr4NpuManager {
             case BACKEND_FSR4_1_FULL_NPU:
             case "fsr411_full_npu":
             case "411_full_npu":
-                return ENABLE_DEPRECATED_FSR41 ? BACKEND_FSR4_1_FULL_NPU : BACKEND_AUTO;
+                return ENABLE_DEPRECATED_FSR411_FULL ? BACKEND_FSR4_1_FULL_NPU : BACKEND_FSR4_1_LITE_NPU;
             case BACKEND_FSR4_1_FULL_GPU:
             case "fsr411_full_gpu":
             case "411_full_gpu":
-                return ENABLE_DEPRECATED_FSR41 ? BACKEND_FSR4_1_FULL_GPU : BACKEND_AUTO;
+                return ENABLE_DEPRECATED_FSR411_FULL ? BACKEND_FSR4_1_FULL_GPU : BACKEND_FSR4_1_LITE_GPU;
             case BACKEND_FSR4_1_LITE_NPU:
             case "fsr412_lite_npu":
             case "fsr4_0_npu":
             case "fsr4":
             case "fsr4_npu":
             case "npu":
-                return ENABLE_DEPRECATED_FSR41 ? BACKEND_FSR4_1_LITE_NPU : BACKEND_AUTO;
+                return BACKEND_FSR4_1_LITE_NPU;
             case BACKEND_FSR4_1_LITE_GPU:
             case "fsr412_lite_gpu":
-                return ENABLE_DEPRECATED_FSR41 ? BACKEND_FSR4_1_LITE_GPU : BACKEND_AUTO;
+                return BACKEND_FSR4_1_LITE_GPU;
             default:
                 return BACKEND_AUTO;
         }
