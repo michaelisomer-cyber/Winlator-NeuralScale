@@ -100,6 +100,7 @@ Route game **DLSS / NVNGX**, **AMD FSR 4 (FidelityFX API 2.0)**, **FSR 3 / FSR 2
 ---
 
 ## Documentation & Engineering Guides
+- [**`Winlator_NeuralScale_User_Report.pdf`**](docs/Winlator_NeuralScale_User_Report.pdf) — Plain-English, visually illustrated 8-page PDF report for everyday gamers (with charts, Root vs. No-Root comparison, safety promise, and 5-minute setup guide).
 - [**`AI_AGENT_REPLICATION_GUIDE.md`**](AI_AGENT_REPLICATION_GUIDE.md) — Complete, mistake-proof replication guide for developers and AI agents (Full & Lite NPU, Adreno GMU GPU Demand Floor, Universal RAM-Only Anti-Throttling, and Master Pitfall Checklist).
 - [`docs/FSR4_NPU_QUALCOMM_ONEPLUS_THERMAL_ANALYSIS.md`](docs/FSR4_NPU_QUALCOMM_ONEPLUS_THERMAL_ANALYSIS.md) — Full hardware telemetry deep dive across Snapdragon 8 Elite Gen 5 & OxygenOS.
 - [`docs/OPTIMIZATION_SOLUTION_BLUEPRINT.md`](docs/OPTIMIZATION_SOLUTION_BLUEPRINT.md) — Multi-pillar engineering architecture & A/B validation protocol.
