@@ -105,6 +105,8 @@ import com.winlator.cmod.ui.settings.DxvkAsyncMode
 import com.winlator.cmod.ui.settings.EnvironmentVariablesEditor
 import com.winlator.cmod.ui.settings.FrameGenerationSettings
 import com.winlator.cmod.ui.settings.Fsr4NpuSettingsCard
+import com.winlator.cmod.ui.settings.RootPerfSettingsCard
+import com.winlator.cmod.ui.settings.RootThermalSettingsCard
 import com.winlator.cmod.ui.settings.DDrawWrapperChoice
 import com.winlator.cmod.ui.settings.SettingChoice
 import com.winlator.cmod.ui.settings.SettingDriverChoice
@@ -231,6 +233,19 @@ private class ShortcutEditorStateV2(val shortcut: Shortcut) {
     var fsr4AntiThrottle by mutableStateOf(
         com.winlator.cmod.core.Fsr4NpuManager.resolveAntiThrottle(container, shortcut)
     )
+    var fsr4GameProfile by mutableStateOf(
+        com.winlator.cmod.core.UpscalerGameModManager.resolveGameProfileId(shortcut)
+    )
+    private val initialRootThermalCfg = com.winlator.cmod.core.RootThermalManager.resolveConfig(container.manager.context, container, shortcut)
+    var rootThermalMode by mutableStateOf(shortcut.rootThermalMode)
+    var rootThermalAntiSticky by mutableStateOf(initialRootThermalCfg.antiSticky)
+    var rootThermalWaltPrime by mutableStateOf(initialRootThermalCfg.waltPrime)
+    var rootThermalBypassCharging by mutableStateOf(initialRootThermalCfg.bypassCharging)
+    var rootThermalCpuTarget by mutableIntStateOf(initialRootThermalCfg.manualCpuTargetC)
+    var rootThermalBattTarget by mutableIntStateOf(initialRootThermalCfg.manualBattTargetC)
+    private val initialRootPerfCfg = com.winlator.cmod.core.RootPerfManager.resolveConfig(container, shortcut)
+    var rootPerfFuseBypass by mutableStateOf(initialRootPerfCfg.fuseBypass)
+    var rootPerfFuseReadOnly by mutableStateOf(initialRootPerfCfg.fuseReadOnly)
     val savedNativeFpsLimit = com.winlator.cmod.core.Fsr4NpuManager.resolveFpsLimit(container, shortcut)
 
     var graphicsDriver by mutableStateOf(StringUtils.parseIdentifier(shortcut.getExtra("graphicsDriver", container.getGraphicsDriver())))
@@ -1188,6 +1203,9 @@ private fun ShortcutCategoryV2(
                 sharpnessPct = s.fsr4Sharpness,
                 antiThrottle = s.fsr4AntiThrottle,
                 fpsLimit = maxOf(s.savedNativeFpsLimit, s.frameRate.toIntOrNull() ?: 0),
+                showGameProfileSelector = true,
+                gameProfile = s.fsr4GameProfile,
+                shortcut = s.shortcut,
                 onModeChanged = {
                     s.fsr4NpuMode = it
                     s.extra("fsr4NpuMode", it)
@@ -1212,6 +1230,56 @@ private fun ShortcutCategoryV2(
                     s.fsr4AntiThrottle = it
                     s.extra("fsr4AntiThrottle", if (it) "1" else "0")
                 },
+                onGameProfileChanged = {
+                    s.fsr4GameProfile = it
+                    s.extra(com.winlator.cmod.core.UpscalerGameModManager.EXTRA_KEY_GAME_PROFILE, it)
+                },
+            )
+            RootThermalSettingsCard(
+                mode = s.rootThermalMode,
+                allowInherit = true,
+                containerMode = s.container.rootThermalMode,
+                antiSticky = s.rootThermalAntiSticky,
+                waltPrime = s.rootThermalWaltPrime,
+                bypassCharging = s.rootThermalBypassCharging,
+                cpuTargetC = s.rootThermalCpuTarget,
+                battTargetC = s.rootThermalBattTarget,
+                onModeChanged = {
+                    s.rootThermalMode = it
+                    s.extra(com.winlator.cmod.core.RootThermalManager.EXTRA_MODE, it)
+                },
+                onAntiStickyChanged = {
+                    s.rootThermalAntiSticky = it
+                    s.extra(com.winlator.cmod.core.RootThermalManager.EXTRA_ANTI_STICKY, if (it) "1" else "0")
+                },
+                onWaltPrimeChanged = {
+                    s.rootThermalWaltPrime = it
+                    s.extra(com.winlator.cmod.core.RootThermalManager.EXTRA_WALT_PRIME, if (it) "1" else "0")
+                },
+                onBypassChargingChanged = {
+                    s.rootThermalBypassCharging = it
+                    s.extra(com.winlator.cmod.core.RootThermalManager.EXTRA_BYPASS_CHG, if (it) "1" else "0")
+                },
+                onCpuTargetChanged = {
+                    s.rootThermalCpuTarget = it
+                    s.extra(com.winlator.cmod.core.RootThermalManager.EXTRA_CPU_TARGET, it.toString())
+                },
+                onBattTargetChanged = {
+                    s.rootThermalBattTarget = it
+                    s.extra(com.winlator.cmod.core.RootThermalManager.EXTRA_BATT_TARGET, it.toString())
+                }
+            )
+            RootPerfSettingsCard(
+                fuseBypass = s.rootPerfFuseBypass,
+                fuseReadOnly = s.rootPerfFuseReadOnly,
+                onFuseBypassChanged = {
+                    s.rootPerfFuseBypass = it
+                    s.extra(com.winlator.cmod.core.RootPerfManager.EXTRA_FUSE_BYPASS, if (it) "1" else "0")
+                },
+                onFuseReadOnlyChanged = {
+                    s.rootPerfFuseReadOnly = it
+                    s.extra(com.winlator.cmod.core.RootPerfManager.EXTRA_FUSE_READ_ONLY, if (it) "1" else "0")
+                }
             )
             SettingsCard {
                 SettingChoice(uiStr(R.string.graphics_driver), graphicsEntries.firstOrNull { StringUtils.parseIdentifier(it).equals(s.graphicsDriver, true) } ?: s.graphicsDriver, graphicsEntries) {

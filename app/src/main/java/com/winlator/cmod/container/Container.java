@@ -242,6 +242,62 @@ public class Container {
         putExtra("fsr4AntiThrottle", enabled ? "1" : "0");
     }
 
+    public String getRootThermalMode() {
+        return com.winlator.cmod.core.RootThermalManager.normalizeMode(
+                getExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_MODE, com.winlator.cmod.core.RootThermalManager.MODE_OFF), false);
+    }
+    public void setRootThermalMode(String mode) {
+        putExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_MODE,
+                com.winlator.cmod.core.RootThermalManager.normalizeMode(mode, false));
+    }
+    public boolean isRootThermalAntiSticky() {
+        return !"0".equals(getExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_ANTI_STICKY, "1"));
+    }
+    public void setRootThermalAntiSticky(boolean enabled) {
+        putExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_ANTI_STICKY, enabled ? "1" : "0");
+    }
+    public boolean isRootThermalWaltPrime() {
+        return !"0".equals(getExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_WALT_PRIME, "1"));
+    }
+    public void setRootThermalWaltPrime(boolean enabled) {
+        putExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_WALT_PRIME, enabled ? "1" : "0");
+    }
+    public boolean isRootThermalBypassCharging() {
+        return "1".equals(getExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_BYPASS_CHG, "0"));
+    }
+    public void setRootThermalBypassCharging(boolean enabled) {
+        putExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_BYPASS_CHG, enabled ? "1" : "0");
+    }
+    public int getRootThermalCpuTarget() {
+        try {
+            return Integer.parseInt(getExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_CPU_TARGET, "0"));
+        } catch (NumberFormatException ignored) { return 0; }
+    }
+    public void setRootThermalCpuTarget(int targetC) {
+        putExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_CPU_TARGET, String.valueOf(targetC));
+    }
+    public int getRootThermalBattTarget() {
+        try {
+            return Integer.parseInt(getExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_BATT_TARGET, "0"));
+        } catch (NumberFormatException ignored) { return 0; }
+    }
+    public void setRootThermalBattTarget(int targetC) {
+        putExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_BATT_TARGET, String.valueOf(targetC));
+    }
+
+    public boolean isRootPerfFuseBypass() {
+        return "1".equals(getExtra(com.winlator.cmod.core.RootPerfManager.EXTRA_FUSE_BYPASS, "0"));
+    }
+    public void setRootPerfFuseBypass(boolean enabled) {
+        putExtra(com.winlator.cmod.core.RootPerfManager.EXTRA_FUSE_BYPASS, enabled ? "1" : "0");
+    }
+    public boolean isRootPerfFuseReadOnly() {
+        return "1".equals(getExtra(com.winlator.cmod.core.RootPerfManager.EXTRA_FUSE_READ_ONLY, "0"));
+    }
+    public void setRootPerfFuseReadOnly(boolean enabled) {
+        putExtra(com.winlator.cmod.core.RootPerfManager.EXTRA_FUSE_READ_ONLY, enabled ? "1" : "0");
+    }
+
     public String getDisplayXPresentMode() {
         String value = getExtra("displayXPresentMode", null);
         if (value == null || value.isEmpty())

@@ -19,9 +19,11 @@
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/mman.h>
@@ -144,6 +146,15 @@ typedef struct {
     int      last_fps_limit;
 } WlReflexPacer;
 
+// Zero-root Android 12+ ADPF (APerformanceHint) per-frame Vulkan hint session
+typedef struct {
+    void    *session;
+    int32_t  tid;
+    int64_t  target_ns;
+    int64_t  frame_start_ns;
+    int      init_failed;
+} WlAdpfHint;
+
 typedef struct {
     void *key;
     VkDevice device;
@@ -168,6 +179,7 @@ typedef struct {
     PFN_vkWaitForFences WaitForFences;
     PFN_vkResetFences ResetFences;
     WlReflexPacer pacer;
+    WlAdpfHint adpf;
 
     WlVkDispatch disp;
     WlFsr4Pipeline *pipe;
@@ -431,6 +443,7 @@ static const char *api_source_name(uint32_t api) {
         case WLFSR4_API_FFX_DX12:  return "FSR 4 (DX12)";
         case WLFSR4_API_NGX_VK:    return "DLSS (Vulkan)";
         case WLFSR4_API_NGX_DX12:  return "DLSS (DX12)";
+        case WLFSR4_API_NGX_DX11:  return "DLSS (DX11)";
         case WLFSR4_API_XESS_VK:   return "XeSS (Vulkan)";
         case WLFSR4_API_XESS_DX12: return "XeSS (DX12)";
         case WLFSR4_API_FSR3_VK:   return "FSR 3 (Vulkan)";
@@ -1409,6 +1422,112 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     return VK_SUCCESS;
 }
 
+// ---- Zero-root Android 12+ ADPF (APerformanceHint) helper for Vulkan present thread ----
+typedef void *(*pfn_adpf_get_mgr)(void);
+typedef void *(*pfn_adpf_create_sess)(void *mgr, const int32_t *tids, size_t size, int64_t initial_target_ns);
+typedef int   (*pfn_adpf_update_target)(void *sess, int64_t target_ns);
+typedef int   (*pfn_adpf_report_actual)(void *sess, int64_t actual_ns);
+typedef void  (*pfn_adpf_close_sess)(void *sess);
+typedef int   (*pfn_adpf_set_threads)(void *sess, const int32_t *tids, size_t size);
+
+static struct {
+    int probed;
+    int available;
+    pfn_adpf_get_mgr       get_mgr;
+    pfn_adpf_create_sess   create_sess;
+    pfn_adpf_update_target update_target;
+    pfn_adpf_report_actual report_actual;
+    pfn_adpf_close_sess    close_sess;
+    pfn_adpf_set_threads   set_threads;
+} g_adpf_api;
+
+static pthread_mutex_t g_adpf_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static int wl_adpf_load_api(void) {
+    pthread_mutex_lock(&g_adpf_mu);
+    if (!g_adpf_api.probed) {
+        g_adpf_api.probed = 1;
+        void *h = RTLD_DEFAULT;
+        g_adpf_api.get_mgr = (pfn_adpf_get_mgr)dlsym(h, "APerformanceHint_getManager");
+        if (!g_adpf_api.get_mgr) {
+            void *la = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+            if (la) h = la;
+            g_adpf_api.get_mgr = (pfn_adpf_get_mgr)dlsym(h, "APerformanceHint_getManager");
+        }
+        g_adpf_api.create_sess   = (pfn_adpf_create_sess)dlsym(h, "APerformanceHint_createSession");
+        g_adpf_api.update_target = (pfn_adpf_update_target)dlsym(h, "APerformanceHint_updateTargetWorkDuration");
+        g_adpf_api.report_actual = (pfn_adpf_report_actual)dlsym(h, "APerformanceHint_reportActualWorkDuration");
+        g_adpf_api.close_sess    = (pfn_adpf_close_sess)dlsym(h, "APerformanceHint_closeSession");
+        g_adpf_api.set_threads   = (pfn_adpf_set_threads)dlsym(h, "APerformanceHint_setThreads");
+        g_adpf_api.available = (g_adpf_api.get_mgr && g_adpf_api.create_sess &&
+                                g_adpf_api.update_target && g_adpf_api.report_actual &&
+                                g_adpf_api.close_sess) ? 1 : 0;
+    }
+    int avail = g_adpf_api.available;
+    pthread_mutex_unlock(&g_adpf_mu);
+    return avail;
+}
+
+static void wl_adpf_close(WlAdpfHint *a) {
+    if (!a || !a->session) return;
+    if (g_adpf_api.close_sess) g_adpf_api.close_sess(a->session);
+    a->session = NULL;
+    a->tid = 0;
+    a->target_ns = 0;
+}
+
+static void wl_adpf_report_frame(WlAdpfHint *a, int64_t work_ns, int fps_limit) {
+    if (!a || a->init_failed) return;
+    // Ignore loading screens, pauses, and micro-duplicates (only hint during active 4..500 FPS rendering)
+    if (work_ns < 2000000LL || work_ns > 250000000LL) return;
+    if (!wl_adpf_load_api()) {
+        a->init_failed = 1;
+        return;
+    }
+
+    int64_t target_ns = 16666666LL; // 60 FPS target when uncapped
+    if (fps_limit > 0) {
+        int clamped = fps_limit;
+        if (clamped < 15) clamped = 15;
+        if (clamped > 144) clamped = 144;
+        target_ns = 1000000000LL / (int64_t)clamped;
+    }
+    int32_t tid = (int32_t)syscall(SYS_gettid);
+    if (tid <= 0) return;
+
+    if (!a->session) {
+        void *mgr = g_adpf_api.get_mgr();
+        if (!mgr) {
+            a->init_failed = 1;
+            return;
+        }
+        a->session = g_adpf_api.create_sess(mgr, &tid, 1u, target_ns);
+        if (!a->session) {
+            a->init_failed = 1;
+            return;
+        }
+        a->tid = tid;
+        a->target_ns = target_ns;
+        F4_LOGI("Vulkan ADPF PerformanceHintSession active (tid=%d, target=%.2fms)",
+                tid, (double)target_ns * 1e-6);
+    } else {
+        if (a->tid != tid) {
+            if (g_adpf_api.set_threads && g_adpf_api.set_threads(a->session, &tid, 1u) == 0) {
+                a->tid = tid;
+            }
+        }
+        if (a->target_ns != target_ns) {
+            if (g_adpf_api.update_target(a->session, target_ns) == 0) {
+                a->target_ns = target_ns;
+            }
+        }
+    }
+
+    int64_t clamped_work = work_ns;
+    if (clamped_work > 120000000LL) clamped_work = 120000000LL;
+    g_adpf_api.report_actual(a->session, clamped_work);
+}
+
 static void VKAPI_CALL hook_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *pAllocator) {
     DevCtx *d = NULL;
     pthread_mutex_lock(&g_mu);
@@ -1437,6 +1556,7 @@ static void VKAPI_CALL hook_vkDestroyDevice(VkDevice device, const VkAllocationC
             pthread_mutex_destroy(&d->pacer.mu);
             d->pacer.mu_init = 0;
         }
+        wl_adpf_close(&d->adpf);
         if (d->DestroyDevice) d->DestroyDevice(device, pAllocator);
         free(d);
     }
@@ -1644,6 +1764,53 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
         if (frame.flags & WLFSR4_FLAG_XESS_FALLBACK) {
             dcfg.backend = WL_FSR_BACKEND_FSR3_GPU;
         }
+        // Per-game OptiScaler Compatibility List runtime quirk overrides (cached once per process)
+        {
+            static int g_quirks_init = 0;
+            static int g_q_nonlinear = 0; // 1 = sRGB, 2 = PQ
+            static int g_q_auto_exp = 0;
+            static int g_q_no_disp_mv = 0;
+            static int g_q_avoid_fsr4 = 0;
+            if (!g_quirks_init) {
+                const char *nl = getenv("WINLATOR_FSR4_NONLINEAR_COLOR");
+                if (nl && *nl) {
+                    if (!strcasecmp(nl, "pq")) g_q_nonlinear = 2;
+                    else if (strcasecmp(nl, "0") && strcasecmp(nl, "none") && strcasecmp(nl, "off")) g_q_nonlinear = 1;
+                }
+                const char *ae = getenv("WINLATOR_FSR4_FORCE_AUTO_EXPOSURE");
+                if (ae && (*ae == '1' || !strcasecmp(ae, "true"))) g_q_auto_exp = 1;
+                const char *dmv = getenv("WINLATOR_FSR4_DISABLE_DISPLAY_RES_MV");
+                if (dmv && (*dmv == '1' || !strcasecmp(dmv, "true"))) g_q_no_disp_mv = 1;
+                const char *af4 = getenv("WINLATOR_FSR4_AVOID_FSR4");
+                if (af4 && (*af4 == '1' || !strcasecmp(af4, "true"))) g_q_avoid_fsr4 = 1;
+                g_quirks_init = 1;
+                if (g_q_nonlinear || g_q_auto_exp || g_q_no_disp_mv || g_q_avoid_fsr4) {
+                    F4_LOGI("Active per-game quirks: nonlinear=%d autoExp=%d noDispMV=%d avoidFsr4=%d",
+                            g_q_nonlinear, g_q_auto_exp, g_q_no_disp_mv, g_q_avoid_fsr4);
+                }
+            }
+            if (g_q_nonlinear == 1) {
+                frame.flags &= ~WLFSR4_FLAG_HDR;
+                frame.flags |= WLFSR4_FLAG_SRGB_OUT;
+            } else if (g_q_nonlinear == 2) {
+                frame.flags &= ~WLFSR4_FLAG_HDR;
+            }
+            if (g_q_auto_exp) {
+                frame.flags |= WLFSR4_FLAG_AUTO_EXPOSURE;
+            }
+            if (g_q_no_disp_mv) {
+                frame.flags &= ~WLFSR4_FLAG_DISPLAY_RES_MV;
+            }
+            if (g_q_avoid_fsr4 &&
+                (dcfg.backend == WL_FSR_BACKEND_AUTO ||
+                 dcfg.backend == WL_FSR_BACKEND_FSR4_0_NPU ||
+                 dcfg.backend == WL_FSR_BACKEND_FSR4_1_LITE_NPU ||
+                 dcfg.backend == WL_FSR_BACKEND_FSR4_1_LITE_GPU ||
+                 dcfg.backend == WL_FSR_BACKEND_FSR4_1_FULL_NPU ||
+                 dcfg.backend == WL_FSR_BACKEND_FSR4_1_FULL_GPU)) {
+                dcfg.backend = WL_FSR_BACKEND_FSR3_GPU;
+            }
+        }
         WlFsrDispatchResult dres;
         memset(&dres, 0, sizeof dres);
         int rc = wl_fsr4_pipe_dispatch(d->pipe, cb, &frame, &dcfg, &dres);
@@ -1717,8 +1884,8 @@ static VkResult VKAPI_CALL hook_vkQueuePresentKHR(VkQueue queue, const VkPresent
     }
 
     // Feed real presented frame interval to Smart Automatic mode (30s rolling FPS window)
+    int64_t pres_now = monotonic_now_ns();
     {
-        int64_t pres_now = monotonic_now_ns();
         int64_t prev_pres = d->last_present_ns;
         d->last_present_ns = pres_now;
         if (prev_pres > 0 && d->pipe) {
@@ -1730,6 +1897,11 @@ static VkResult VKAPI_CALL hook_vkQueuePresentKHR(VkQueue queue, const VkPresent
     read_live_ctrl(&ctrl);
     int fps_limit = ctrl.fps_limit;
 
+    // Report active frame work duration (excluding pacer sleep!) to Android ADPF PowerHAL
+    if (d->adpf.frame_start_ns > 0) {
+        wl_adpf_report_frame(&d->adpf, pres_now - d->adpf.frame_start_ns, fps_limit);
+    }
+
     if (fps_limit <= 0) {
         if (d->pacer.last_fps_limit != 0 && d->pacer.mu_init) {
             pthread_mutex_lock(&d->pacer.mu);
@@ -1737,6 +1909,7 @@ static VkResult VKAPI_CALL hook_vkQueuePresentKHR(VkQueue queue, const VkPresent
             d->pacer.next_target_ns = 0;
             pthread_mutex_unlock(&d->pacer.mu);
         }
+        d->adpf.frame_start_ns = monotonic_now_ns();
         return res;
     }
     if (fps_limit < 5) fps_limit = 5;
@@ -1820,6 +1993,7 @@ static VkResult VKAPI_CALL hook_vkQueuePresentKHR(VkQueue queue, const VkPresent
         }
     }
 
+    d->adpf.frame_start_ns = monotonic_now_ns();
     return res;
 }
 

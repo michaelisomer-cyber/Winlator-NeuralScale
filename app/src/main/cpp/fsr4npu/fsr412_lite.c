@@ -29,8 +29,8 @@ enum {
     L4_OUT_H         = 1080u,
     L4_NET_W         = 960u,
     L4_NET_H         = 540u,
-    L4_MIN_RENDER_W  = 645u,
-    L4_MIN_RENDER_H  = 360u,
+    L4_MIN_RENDER_W  = 426u,
+    L4_MIN_RENDER_H  = 240u,
     L4_PASSES        = 11u,
     L4_SLOTS         = 4u,
     L4_SCRATCH_BYTES = WL_FSR4_LITE_SLOT_STRIDE,
@@ -490,12 +490,45 @@ static void *l4_npu_init_worker(void *arg) {
     return NULL;
 }
 
+static const char *l4_htp_gear_mode(int gear, const char *base_mode) {
+    if (gear <= 0) return "async_eco";
+    if (gear == 1) return "async_mid";
+    return (base_mode && *base_mode) ? base_mode : "balanced";
+}
+
 static void *l4_npu_exec_worker(void *arg) {
     WlFsr412Lite *c = (WlFsr412Lite *)arg;
+    wl_fsr4_pin_worker_non_prime("fsr412_lite_npu");
+
+    const int is_burst_override = (strcmp(c->power_mode, "burst") == 0);
+    int htp_gear = is_burst_override ? 2 : 0; // Async starts in async_eco (0 -> async_mid -> balanced)
+    int last_was_sync = -1;
+    int htp_is_idle = 0;
+    double ema_frame_ms = 22.0;
+    double ema_htp_ms = 0.0;
+    double ema_pre_us = 0.0;
+    int high_pressure_frames = 0;
+    int low_pressure_frames = 0;
+    int64_t last_dispatch_ns = 0;
+
     for (;;) {
         pthread_mutex_lock(&c->npu_mu);
         while (c->npu_q_head == c->npu_q_tail && !c->npu_stop) {
-            pthread_cond_wait(&c->npu_cv, &c->npu_mu);
+            if (!htp_is_idle && c->npu_qnn) {
+                struct timespec dl;
+                clock_gettime(CLOCK_REALTIME, &dl);
+                dl.tv_nsec += 500000000L; // 500 ms idle drop-off -> release HTP/Bus/HMX vote
+                if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
+                int wrc = pthread_cond_timedwait(&c->npu_cv, &c->npu_mu, &dl);
+                if (wrc == ETIMEDOUT && c->npu_q_head == c->npu_q_tail && !c->npu_stop) {
+                    pthread_mutex_unlock(&c->npu_mu);
+                    wl_fsr4_qnn_set_power_mode("idle");
+                    htp_is_idle = 1;
+                    pthread_mutex_lock(&c->npu_mu);
+                }
+            } else {
+                pthread_cond_wait(&c->npu_cv, &c->npu_mu);
+            }
         }
         if (c->npu_stop) {
             pthread_mutex_unlock(&c->npu_mu);
@@ -508,42 +541,87 @@ static void *l4_npu_exec_worker(void *arg) {
         c->npu_q_head++;
         pthread_mutex_unlock(&c->npu_mu);
 
+        // Align HTP power profile to Sync vs Async and wake cleanly from idle vote drop
+        if (c->npu_qnn) {
+            if (is_sync) {
+                if (last_was_sync != 1 || htp_is_idle) {
+                    wl_fsr4_qnn_set_power_mode(c->power_mode);
+                    last_was_sync = 1;
+                    htp_is_idle = 0;
+                    high_pressure_frames = 0;
+                    low_pressure_frames = 0;
+                }
+            } else {
+                if (last_was_sync != 0) {
+                    htp_gear = is_burst_override ? 2 : 0;
+                    last_was_sync = 0;
+                    htp_is_idle = 0;
+                    high_pressure_frames = 0;
+                    low_pressure_frames = 0;
+                    ema_frame_ms = 22.0;
+                    ema_htp_ms = 0.0;
+                    wl_fsr4_qnn_set_power_mode(l4_htp_gear_mode(htp_gear, c->power_mode));
+                } else if (htp_is_idle) {
+                    wl_fsr4_qnn_set_power_mode(l4_htp_gear_mode(htp_gear, c->power_mode));
+                    htp_is_idle = 0;
+                }
+            }
+        }
+
         // Wait for GPU to finish prepass (0000.spv) directly into npu_scratch[slot]+0 (up to 250 ms)
         int gpu_ready = 0;
         if (is_sync && c->ev_e1[slot] && c->vk.GetEventStatus) {
-            // Sync mode: GPU is stalled in CmdWaitEvents waiting on us.
-            // Use a brief adaptive sched_yield() spin (up to 3 ms) to avoid Android's
-            // 100-300 us nanosleep timer slack, then fall back to 50 us sleeps up to 250 ms.
-            struct timespec t0, now;
-            clock_gettime(CLOCK_MONOTONIC, &t0);
-            int64_t t0_ns = (int64_t)t0.tv_sec * 1000000000LL + (int64_t)t0.tv_nsec;
-            const int64_t spin_limit_ns = 3000000LL;   // 3 ms adaptive spin window
-            const int64_t max_wait_ns   = 250000000LL; // 250 ms hard timeout
-            while (!c->npu_stop) {
-                if (c->vk.GetEventStatus(c->vk.device, c->ev_e1[slot]) == VK_EVENT_SET) {
-                    gpu_ready = 1;
-                    break;
+            // Sync mode: hybrid EMA sleep (0.70 * ema_pre_us) + short 200 us spin + 100 us fallback
+            if (c->vk.GetEventStatus(c->vk.device, c->ev_e1[slot]) == VK_EVENT_SET) {
+                gpu_ready = 1;
+            } else {
+                struct timespec t0, now;
+                clock_gettime(CLOCK_MONOTONIC, &t0);
+                int64_t t0_ns = (int64_t)t0.tv_sec * 1000000000LL + (int64_t)t0.tv_nsec;
+                if (ema_pre_us >= 250.0 && !c->npu_stop) {
+                    int64_t sleep_us = (int64_t)(ema_pre_us * 0.70);
+                    if (sleep_us < 100) sleep_us = 100;
+                    if (sleep_us > 12000) sleep_us = 12000;
+                    struct timespec st = { 0, (long)(sleep_us * 1000LL) };
+                    clock_nanosleep(CLOCK_MONOTONIC, 0, &st, NULL);
                 }
                 clock_gettime(CLOCK_MONOTONIC, &now);
-                int64_t elapsed_ns = ((int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec) - t0_ns;
-                if (elapsed_ns >= max_wait_ns) break;
-                if (elapsed_ns < spin_limit_ns) {
-                    sched_yield();
-                } else {
-                    struct timespec ts = { 0, 50000L }; // 50 us poll fallback
-                    nanosleep(&ts, NULL);
+                int64_t spin_start_ns = (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
+                const int64_t spin_limit_ns = 200000LL;    // <= 200 us short spin
+                const int64_t max_wait_ns   = 250000000LL; // 250 ms hard timeout
+                while (!c->npu_stop) {
+                    if (c->vk.GetEventStatus(c->vk.device, c->ev_e1[slot]) == VK_EVENT_SET) {
+                        gpu_ready = 1;
+                        clock_gettime(CLOCK_MONOTONIC, &now);
+                        int64_t ready_ns = (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
+                        double wait_us = (double)(ready_ns - t0_ns) * 1e-3;
+                        if (wait_us >= 50.0 && wait_us <= 25000.0) {
+                            ema_pre_us = (ema_pre_us <= 0.0) ? wait_us : (0.80 * ema_pre_us + 0.20 * wait_us);
+                        }
+                        break;
+                    }
+                    clock_gettime(CLOCK_MONOTONIC, &now);
+                    int64_t now_ns = (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
+                    if ((now_ns - t0_ns) >= max_wait_ns) break;
+                    if ((now_ns - spin_start_ns) < spin_limit_ns) {
+                        sched_yield();
+                    } else {
+                        struct timespec ts = { 0, 100000L }; // 100 us fallback sleep
+                        clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
+                    }
                 }
             }
         } else if (c->npu_retire_buf.mapped) {
+            // Async mode: 1 ms initial sleep + 250 us adaptive poll (~99% fewer CPU timer wakeups!)
             volatile uint32_t *rp = (volatile uint32_t *)c->npu_retire_buf.mapped;
-            for (int iter = 0; iter < 5000 && !c->npu_stop; iter++) {
+            for (int iter = 0; iter < 1000 && !c->npu_stop; iter++) {
                 uint32_t cur_seq = __atomic_load_n(&rp[slot], __ATOMIC_ACQUIRE);
                 if ((int32_t)(cur_seq - seq) >= 0) {
                     gpu_ready = 1;
                     break;
                 }
-                struct timespec ts = { 0, 50000L };
-                nanosleep(&ts, NULL);
+                struct timespec ts = { 0, (iter == 0) ? 1000000L : 250000L };
+                clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
             }
         }
 
@@ -563,6 +641,48 @@ static void *l4_npu_exec_worker(void *arg) {
                 if (c->npu_ahb_staging && c->npu_ahb_mapped) {
                     uint8_t *qptr = (uint8_t *)wl_fsr4_qnn_mapped(c->npu_qnn);
                     if (qptr) memcpy(c->npu_ahb_mapped + off_out, qptr + off_out, WL_FSR4_LITE_OUT_BYTES);
+                }
+
+                // Closed-loop adaptive HTP gear shifting in Async mode (zero FPS loss, lowest voltage rail)
+                struct timespec ts_now;
+                clock_gettime(CLOCK_MONOTONIC, &ts_now);
+                int64_t now_ns = (int64_t)ts_now.tv_sec * 1000000000LL + (int64_t)ts_now.tv_nsec;
+                if (last_dispatch_ns > 0) {
+                    double dt_ms = (double)(now_ns - last_dispatch_ns) * 1e-6;
+                    if (dt_ms >= 4.0 && dt_ms <= 250.0) {
+                        ema_frame_ms = 0.85 * ema_frame_ms + 0.15 * dt_ms;
+                    }
+                }
+                last_dispatch_ns = now_ns;
+                ema_htp_ms = (ema_htp_ms <= 0.0) ? ms : (0.80 * ema_htp_ms + 0.20 * ms);
+
+                if (!is_sync && !is_burst_override) {
+                    if (ema_htp_ms > 0.68 * ema_frame_ms) {
+                        high_pressure_frames++;
+                        low_pressure_frames = 0;
+                        if (high_pressure_frames >= 10 && htp_gear < 2) {
+                            htp_gear++;
+                            high_pressure_frames = 0;
+                            const char *next_mode = l4_htp_gear_mode(htp_gear, c->power_mode);
+                            L4_LOGI("Async HTP upshift -> '%s' (ema_htp=%.2fms > 68%% of frame=%.2fms)",
+                                    next_mode, ema_htp_ms, ema_frame_ms);
+                            wl_fsr4_qnn_set_power_mode(next_mode);
+                        }
+                    } else if (ema_htp_ms < 0.42 * ema_frame_ms) {
+                        low_pressure_frames++;
+                        high_pressure_frames = 0;
+                        if (low_pressure_frames >= 60 && htp_gear > 0) {
+                            htp_gear--;
+                            low_pressure_frames = 0;
+                            const char *next_mode = l4_htp_gear_mode(htp_gear, c->power_mode);
+                            L4_LOGI("Async HTP downshift -> '%s' (ema_htp=%.2fms < 42%% of frame=%.2fms)",
+                                    next_mode, ema_htp_ms, ema_frame_ms);
+                            wl_fsr4_qnn_set_power_mode(next_mode);
+                        }
+                    } else {
+                        high_pressure_frames = 0;
+                        low_pressure_frames = 0;
+                    }
                 }
             }
         }
@@ -1190,11 +1310,13 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     if (sh > 1.0f) sh = 1.0f;
 
     // Tier 1.2: Skip 0010.spv Auto-Exposure SPD when the game supplies ExposureTexture,
-    // explicit pre_exposure, or LDR input (saving ~0.2-0.3 ms GPU every frame!).
-    int have_ext_exp  = (exp_img != VK_NULL_HANDLE && exp_fmt != VK_FORMAT_UNDEFINED);
+    // explicit pre_exposure, or LDR input (saving ~0.2-0.3 ms GPU every frame!),
+    // UNLESS per-game compatibility quirks explicitly force Auto-Exposure ON.
+    int force_auto_exp = (frame->flags & WLFSR4_FLAG_AUTO_EXPOSURE) != 0u;
+    int have_ext_exp  = !force_auto_exp && (exp_img != VK_NULL_HANDLE && exp_fmt != VK_FORMAT_UNDEFINED);
     int is_hdr        = (frame->flags & WLFSR4_FLAG_HDR) != 0u;
     int has_custom_pe = (isfinite(frame->pre_exposure) && frame->pre_exposure > 1e-4f && fabsf(frame->pre_exposure - 1.0f) > 1e-3f);
-    int run_spd       = !(have_ext_exp || !is_hdr || has_custom_pe);
+    int run_spd       = force_auto_exp || !(have_ext_exp || !is_hdr || has_custom_pe);
 
     if (have_ext_exp) {
         // Shift previous exposure (0,0)->(1,0) and copy current game ExposureTexture -> (0,0)

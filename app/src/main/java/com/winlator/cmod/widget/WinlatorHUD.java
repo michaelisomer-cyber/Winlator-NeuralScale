@@ -182,7 +182,11 @@ public class WinlatorHUD extends View {
 
     private final AtomicInteger frameAccum = new AtomicInteger(0);
     private long lastFpsNs = 0;
-    private float snapFps = 0;
+    private volatile float snapFps = 0;
+
+    public float getLastFps() {
+        return snapFps;
+    }
     private String generatedFpsText = "";
     private final Paint pGenerated = new Paint(TEXT_FLAGS);
     private VulkanRendererControls frameGenerationSource = null;

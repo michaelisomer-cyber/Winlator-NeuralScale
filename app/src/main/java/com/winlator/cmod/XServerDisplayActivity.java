@@ -391,6 +391,11 @@ public class XServerDisplayActivity extends AppCompatActivity {
             public void onDrawerClosed(View drawerView) {
                 if (modernSidebar != null) modernSidebar.onClosed();
                 hideAllSidebarPanels();
+                if (inputControlsView != null && inputControlsView.getVisibility() == View.VISIBLE) {
+                    inputControlsView.requestFocus();
+                } else if (xServerView != null) {
+                    xServerView.requestFocus();
+                }
             }
         });
 
@@ -877,6 +882,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             }
             if (xServerView != null) xServerView.onResume();
         }
+        if (adpfGameHintManager != null) adpfGameHintManager.onResume();
         startTime = System.currentTimeMillis();
         handler.removeCallbacks(savePlaytimeRunnable);
         handler.postDelayed(savePlaytimeRunnable, SAVE_INTERVAL_MS);
@@ -885,6 +891,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
     @Override
     public void onPause() {
         if (taskManagerSidebar != null) taskManagerSidebar.stop();
+        if (adpfGameHintManager != null) adpfGameHintManager.onPause();
         super.onPause();
 
         if (!isInPictureInPictureMode()) {
@@ -1064,6 +1071,18 @@ public class XServerDisplayActivity extends AppCompatActivity {
             winlatorLogcatLogger = null;
         }
         if (taskManagerSidebar != null) taskManagerSidebar.stop();
+        if (wineInfraPinner != null) {
+            wineInfraPinner.stop();
+            wineInfraPinner = null;
+        }
+        if (rootThermalBalancer != null) {
+            rootThermalBalancer.stop();
+            rootThermalBalancer = null;
+        }
+        if (adpfGameHintManager != null) {
+            adpfGameHintManager.stop();
+            adpfGameHintManager = null;
+        }
         fpsHandoffHandler.removeCallbacks(fpsHandoffTick);
         fpsHandoffHandler.removeCallbacks(thermalPollTick);
         if (ownsPrefixLease && environment == null && container != null) {
@@ -1358,6 +1377,42 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         if (wineRequestHandler != null)
             wineRequestHandler.start();
+
+        if (wineInfraPinner != null) wineInfraPinner.stop();
+        wineInfraPinner = new com.winlator.cmod.core.WineInfraPinner();
+        wineInfraPinner.start();
+
+        rootThermalConfig = com.winlator.cmod.core.RootThermalManager.resolveConfig(this, container, shortcut);
+        if (rootThermalBalancer != null) {
+            rootThermalBalancer.stop();
+            rootThermalBalancer = null;
+        }
+        if (adpfGameHintManager != null) {
+            adpfGameHintManager.stop();
+            adpfGameHintManager = null;
+        }
+        if (rootThermalConfig.isEnabled() && com.winlator.cmod.core.RootThermalManager.isRootConfirmedByUser(this)) {
+            rootThermalBalancer = new com.winlator.cmod.core.RootThermalBalancer(this);
+            rootThermalBalancer.setTelemetrySupplier(this::sampleGameTelemetryForThermalLog);
+            rootThermalBalancer.start(rootThermalConfig);
+        }
+
+        // Zero-root Android ADPF + GameManager hints (works on Android 12+ for ALL users, rooted or not)
+        adpfGameHintManager = new com.winlator.cmod.core.AdpfGameHintManager(this);
+        adpfGameHintManager.start(new com.winlator.cmod.core.AdpfGameHintManager.TelemetryProvider() {
+            @Override
+            public float sampleLiveFps() {
+                float fps = 0f;
+                if (modernHud != null) fps = modernHud.getLastFps();
+                if (fps <= 0.1f && classicHud != null) fps = classicHud.getLastFps();
+                return fps;
+            }
+
+            @Override
+            public int getTargetFpsLimit() {
+                return desiredFpsLimit;
+            }
+        });
 
         dxwrapperConfig = null;
 
@@ -1919,6 +1974,86 @@ public class XServerDisplayActivity extends AppCompatActivity {
         if (modernSidebar != null) modernSidebar.onRuntimeStatusChanged();
     }
 
+    private com.winlator.cmod.core.WineInfraPinner wineInfraPinner = null;
+    private com.winlator.cmod.core.RootThermalBalancer rootThermalBalancer = null;
+    private com.winlator.cmod.core.RootThermalManager.Config rootThermalConfig = null;
+    private com.winlator.cmod.core.AdpfGameHintManager adpfGameHintManager = null;
+
+    public com.winlator.cmod.core.RootThermalManager.Config getRootThermalConfig() {
+        if (rootThermalConfig != null) return rootThermalConfig;
+        return com.winlator.cmod.core.RootThermalManager.resolveConfig(this, container, shortcut);
+    }
+
+    public com.winlator.cmod.core.RootThermalBalancer.LiveStatus getRootThermalLiveStatus() {
+        if (rootThermalBalancer != null) return rootThermalBalancer.getStatus();
+        com.winlator.cmod.core.RootThermalManager.Config cfg = getRootThermalConfig();
+        return com.winlator.cmod.core.RootThermalBalancer.LiveStatus.inactive(
+                cfg.mode, false, cfg.isEnabled() ? "Standby" : "Off");
+    }
+
+    public void setRootThermalLiveControl(String mode, boolean bypassCharging) {
+        String norm = com.winlator.cmod.core.RootThermalManager.normalizeMode(mode, false);
+        com.winlator.cmod.core.RootThermalManager.Config prev = getRootThermalConfig();
+        com.winlator.cmod.core.RootThermalManager.Config updated = new com.winlator.cmod.core.RootThermalManager.Config(
+                norm, prev.antiSticky, prev.waltPrime, bypassCharging, prev.manualCpuTargetC, prev.manualBattTargetC);
+        rootThermalConfig = updated;
+
+        if (shortcut != null) {
+            shortcut.putExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_MODE, norm);
+            shortcut.putExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_BYPASS_CHG, bypassCharging ? "1" : "0");
+            shortcut.saveData();
+        } else if (container != null) {
+            container.setRootThermalMode(norm);
+            container.setRootThermalBypassCharging(bypassCharging);
+            container.saveData();
+        }
+
+        if (!updated.isEnabled()) {
+            if (rootThermalBalancer != null) {
+                rootThermalBalancer.stop();
+                rootThermalBalancer = null;
+            }
+        } else if (com.winlator.cmod.core.RootThermalManager.isRootConfirmedByUser(this)) {
+            if (rootThermalBalancer == null) {
+                rootThermalBalancer = new com.winlator.cmod.core.RootThermalBalancer(this);
+                rootThermalBalancer.setTelemetrySupplier(this::sampleGameTelemetryForThermalLog);
+                rootThermalBalancer.start(updated);
+            } else {
+                rootThermalBalancer.updateConfig(updated);
+            }
+        }
+        if (modernSidebar != null) modernSidebar.onRuntimeStatusChanged();
+    }
+
+    private com.winlator.cmod.core.RootThermalBalancer.GameTelemetry sampleGameTelemetryForThermalLog() {
+        float fps = 0f;
+        if (modernHud != null) fps = modernHud.getLastFps();
+        if (fps <= 0.1f && classicHud != null) fps = classicHud.getLastFps();
+        boolean npuActive = false;
+        String backend = "off";
+        String npuSync = "";
+        float htpMs = 0f;
+        float gpuMs = 0f;
+        long dispatches = 0L;
+        String renderRes = "";
+        String outputRes = "";
+        try {
+            com.winlator.cmod.core.Fsr4NpuManager.LiveStatus fs = getFsr4NpuLiveStatus();
+            if (fs != null) {
+                npuActive = fs.npuActive;
+                backend = fs.active ? fs.backendTag : (fs.configured ? "standby:" + fs.backendTag : "off");
+                npuSync = fs.npuSync != null ? fs.npuSync : "";
+                htpMs = fs.htpUs / 1000.0f;
+                gpuMs = fs.gpuUs / 1000.0f;
+                dispatches = fs.dispatches;
+                renderRes = fs.renderRes != null ? fs.renderRes : "";
+                outputRes = fs.outputRes != null ? fs.outputRes : "";
+            }
+        } catch (Throwable ignored) {}
+        return new com.winlator.cmod.core.RootThermalBalancer.GameTelemetry(
+                fps, npuActive, backend, npuSync, htpMs, gpuMs, dispatches, renderRes, outputRes);
+    }
+
     public void setFsr4NpuLiveEngine(String engine) {
         String norm = com.winlator.cmod.core.Fsr4NpuManager.normalizeEngine(engine);
         ImageFs fs = imageFs != null ? imageFs : ImageFs.find(this);
@@ -2014,6 +2149,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
         com.winlator.cmod.core.Fsr4NpuManager.setLiveFpsLimit(fs, clamped);
         syncFpsLimiterHandoff();
         syncThermalPollerState();
+        if (adpfGameHintManager != null) adpfGameHintManager.onFpsLimitChanged();
         if (modernSidebar != null) modernSidebar.onRuntimeStatusChanged();
         fpsHandoffHandler.removeCallbacks(fpsHandoffTick);
         if (clamped > 0 && !isFinishing() && !isDestroyed()) {
@@ -3570,29 +3706,21 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        boolean handledByWinHandler = false;
-        boolean handledByTouchpadView = false;
-
-        if (winHandler != null) {
-            handledByWinHandler = winHandler.onGenericMotionEvent(event);
-            if (handledByWinHandler) {
-
-            }
+        if (inputControlsView != null && inputControlsView.hasCustomControllerMapping(event.getDeviceId())
+                && inputControlsView.onGenericMotionEvent(event)) {
+            return true;
+        }
+        if (winHandler != null && winHandler.onGenericMotionEvent(event)) {
+            return true;
         }
 
+        boolean handledByTouchpadView = false;
         if (touchpadView != null) {
             handledByTouchpadView = touchpadView.onExternalMouseEvent(event);
-            if (handledByTouchpadView) {
-
-            }
         }
 
         boolean handledBySuper = super.dispatchGenericMotionEvent(event);
-        if (!handledBySuper) {
-
-        }
-
-        return handledByWinHandler || handledByTouchpadView || handledBySuper;
+        return handledByTouchpadView || handledBySuper;
     }
 
     private static final int RECAPTURE_DELAY_MS = 10000;
@@ -3601,8 +3729,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
         int code = event.getKeyCode();
         if (code == KeyEvent.KEYCODE_BUTTON_MODE) return true;
         if (code == KeyEvent.KEYCODE_HOME) return ExternalController.isControllerKeyEvent(event);
-        return code == KeyEvent.KEYCODE_BACK && (event.getFlags() & KeyEvent.FLAG_FALLBACK) == 0
-                && ExternalController.isControllerKeyEvent(event);
+        return false;
     }
 
     @Override
@@ -3613,7 +3740,8 @@ public class XServerDisplayActivity extends AppCompatActivity {
             return true;
         }
 
-        if (inputControlsView != null && inputControlsView.onKeyEvent(event)) return true;
+        if (inputControlsView != null && inputControlsView.hasCustomControllerMapping(event.getDeviceId())
+                && inputControlsView.onKeyEvent(event)) return true;
         if (winHandler != null && winHandler.onKeyEvent(event)) return true;
         if (xServer != null && xServer.keyboard.onKeyEvent(event)) return true;
         return !ExternalController.isControllerKeyEvent(event) && super.dispatchKeyEvent(event);
@@ -3817,6 +3945,14 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         if (shortcut != null) {
             String execArgs = com.winlator.cmod.steam.SteamLaunch.launcherArguments(shortcut);
+            if (!com.winlator.cmod.core.Fsr4NpuManager.MODE_OFF.equals(
+                    com.winlator.cmod.core.Fsr4NpuManager.resolveMode(container, shortcut))) {
+                String modArgs = com.winlator.cmod.core.UpscalerGameModManager.resolveExtraLaunchArgs(this, shortcut);
+                if (!modArgs.isEmpty() && !execArgs.toLowerCase(java.util.Locale.ENGLISH)
+                        .contains(modArgs.toLowerCase(java.util.Locale.ENGLISH))) {
+                    execArgs = execArgs.isEmpty() ? modArgs : (execArgs + " " + modArgs);
+                }
+            }
             execArgs = !execArgs.isEmpty() ? " " + execArgs : "";
 
             if (shortcut.path.endsWith(".lnk")) {

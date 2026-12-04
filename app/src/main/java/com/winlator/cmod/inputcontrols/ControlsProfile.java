@@ -91,7 +91,9 @@ public class ControlsProfile implements Comparable<ControlsProfile> {
     public ExternalController getController(int deviceId) {
         InputDevice device = InputDevice.getDevice(deviceId);
         if (!ExternalController.isGameController(device)) return null;
-        return getController(device.getDescriptor());
+        ExternalController controller = getController(device.getDescriptor());
+        if (controller != null) controller.setDeviceId(deviceId);
+        return controller;
     }
 
     @NonNull
@@ -165,6 +167,11 @@ public class ControlsProfile implements Comparable<ControlsProfile> {
 
     public boolean isTemplate() {
         return name.toLowerCase(Locale.ENGLISH).contains("template");
+    }
+
+    public boolean hasCustomControllerBindings(int deviceId) {
+        ExternalController controller = getController(deviceId);
+        return controller != null && controller.getControllerBindingCount() > 0;
     }
 
     public ArrayList<ExternalController> loadControllers() {

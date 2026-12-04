@@ -27,6 +27,8 @@ import com.winlator.cmod.core.StringUtils
 import com.winlator.cmod.fexcore.FEXCorePresetManager
 import com.winlator.cmod.ui.settings.DriverOption
 import com.winlator.cmod.ui.settings.Fsr4NpuSettingsCard
+import com.winlator.cmod.ui.settings.RootPerfSettingsCard
+import com.winlator.cmod.ui.settings.RootThermalSettingsCard
 import com.winlator.cmod.ui.settings.SettingChoice
 import com.winlator.cmod.ui.settings.SettingDriverChoice
 import com.winlator.cmod.ui.settings.SettingInstallChoice
@@ -88,6 +90,16 @@ internal fun ContainerRuntimePane(
     var fsr4NpuSync by remember { mutableStateOf(container.getFsr4NpuSync()) }
     var fsr4Sharpness by remember { mutableStateOf(container.getFsr4Sharpness()) }
     var fsr4AntiThrottle by remember { mutableStateOf(container.isFsr4AntiThrottle()) }
+    var rootThermalMode by remember {
+        mutableStateOf(com.winlator.cmod.core.RootThermalManager.resolveContainerMode(context, container))
+    }
+    var rootThermalAntiSticky by remember { mutableStateOf(container.isRootThermalAntiSticky()) }
+    var rootThermalWaltPrime by remember { mutableStateOf(container.isRootThermalWaltPrime()) }
+    var rootThermalBypassCharging by remember { mutableStateOf(container.isRootThermalBypassCharging()) }
+    var rootThermalCpuTarget by remember { mutableStateOf(container.getRootThermalCpuTarget()) }
+    var rootThermalBattTarget by remember { mutableStateOf(container.getRootThermalBattTarget()) }
+    var rootPerfFuseBypass by remember { mutableStateOf(container.isRootPerfFuseBypass()) }
+    var rootPerfFuseReadOnly by remember { mutableStateOf(container.isRootPerfFuseReadOnly()) }
     val savedNativeFpsLimit = remember(container) { com.winlator.cmod.core.Fsr4NpuManager.resolveFpsLimit(container, null) }
 
     var surfaceFormat by remember { mutableStateOf(container.getSurfaceFormat()) }
@@ -215,6 +227,59 @@ internal fun ContainerRuntimePane(
                 onAntiThrottleChanged = {
                     fsr4AntiThrottle = it
                     container.setFsr4AntiThrottle(it)
+                    container.saveData()
+                }
+            )
+            RootThermalSettingsCard(
+                mode = rootThermalMode,
+                allowInherit = false,
+                antiSticky = rootThermalAntiSticky,
+                waltPrime = rootThermalWaltPrime,
+                bypassCharging = rootThermalBypassCharging,
+                cpuTargetC = rootThermalCpuTarget,
+                battTargetC = rootThermalBattTarget,
+                onModeChanged = {
+                    rootThermalMode = it
+                    container.setRootThermalMode(it)
+                    container.saveData()
+                },
+                onAntiStickyChanged = {
+                    rootThermalAntiSticky = it
+                    container.setRootThermalAntiSticky(it)
+                    container.saveData()
+                },
+                onWaltPrimeChanged = {
+                    rootThermalWaltPrime = it
+                    container.setRootThermalWaltPrime(it)
+                    container.saveData()
+                },
+                onBypassChargingChanged = {
+                    rootThermalBypassCharging = it
+                    container.setRootThermalBypassCharging(it)
+                    container.saveData()
+                },
+                onCpuTargetChanged = {
+                    rootThermalCpuTarget = it
+                    container.setRootThermalCpuTarget(it)
+                    container.saveData()
+                },
+                onBattTargetChanged = {
+                    rootThermalBattTarget = it
+                    container.setRootThermalBattTarget(it)
+                    container.saveData()
+                }
+            )
+            RootPerfSettingsCard(
+                fuseBypass = rootPerfFuseBypass,
+                fuseReadOnly = rootPerfFuseReadOnly,
+                onFuseBypassChanged = {
+                    rootPerfFuseBypass = it
+                    container.setRootPerfFuseBypass(it)
+                    container.saveData()
+                },
+                onFuseReadOnlyChanged = {
+                    rootPerfFuseReadOnly = it
+                    container.setRootPerfFuseReadOnly(it)
                     container.saveData()
                 }
             )

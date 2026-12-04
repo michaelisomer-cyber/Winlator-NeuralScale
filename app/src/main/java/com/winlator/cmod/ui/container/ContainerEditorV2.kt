@@ -87,6 +87,8 @@ import com.winlator.cmod.ui.settings.DxvkAsyncMode
 import com.winlator.cmod.ui.settings.EnvironmentVariablesEditor
 import com.winlator.cmod.ui.settings.FrameGenerationSettings
 import com.winlator.cmod.ui.settings.Fsr4NpuSettingsCard
+import com.winlator.cmod.ui.settings.RootPerfSettingsCard
+import com.winlator.cmod.ui.settings.RootThermalSettingsCard
 import com.winlator.cmod.ui.settings.SettingChoice
 import com.winlator.cmod.ui.settings.SettingDriverChoice
 import com.winlator.cmod.ui.settings.SettingInstallChoice
@@ -226,6 +228,16 @@ private class ContainerEditorStateV2(
     var fsr4AntiThrottle by mutableStateOf(
         editing?.isFsr4AntiThrottle ?: false
     )
+    var rootThermalMode by mutableStateOf(
+        com.winlator.cmod.core.RootThermalManager.resolveContainerMode(context, editing)
+    )
+    var rootThermalAntiSticky by mutableStateOf(editing?.isRootThermalAntiSticky ?: true)
+    var rootThermalWaltPrime by mutableStateOf(editing?.isRootThermalWaltPrime ?: true)
+    var rootThermalBypassCharging by mutableStateOf(editing?.isRootThermalBypassCharging ?: false)
+    var rootThermalCpuTarget by mutableIntStateOf(editing?.rootThermalCpuTarget ?: 0)
+    var rootThermalBattTarget by mutableIntStateOf(editing?.rootThermalBattTarget ?: 0)
+    var rootPerfFuseBypass by mutableStateOf(editing?.isRootPerfFuseBypass ?: false)
+    var rootPerfFuseReadOnly by mutableStateOf(editing?.isRootPerfFuseReadOnly ?: false)
     val savedNativeFpsLimit = editing?.let { com.winlator.cmod.core.Fsr4NpuManager.resolveFpsLimit(it, null) } ?: 0
 
     var graphicsDriver by mutableStateOf(
@@ -347,7 +359,10 @@ private class ContainerEditorStateV2(
         displayServer, renderer, rendererPresentMode, rendererDriver, filterMode, surfaceFormat, trueDisplayX,
         displayXPerformanceMode, displayXPresentAtRefreshRate, displayXPresentMode, displayXDynamicRange,
         displayXPrecisePresentation, frameGenEngine, frameGenEnabled, frameGenMultiplier,
-        frameGenTargetRate, frameGenFlowScale, fsr4NpuMode, fsr4NpuPower, fsr4NpuEngine, fsr4NpuSync, fsr4Sharpness, fsr4AntiThrottle, graphicsDriver, freedrenoVersion, graphicsConfig,
+        frameGenTargetRate, frameGenFlowScale, fsr4NpuMode, fsr4NpuPower, fsr4NpuEngine, fsr4NpuSync, fsr4Sharpness, fsr4AntiThrottle,
+        rootThermalMode, rootThermalAntiSticky, rootThermalWaltPrime, rootThermalBypassCharging, rootThermalCpuTarget, rootThermalBattTarget,
+        rootPerfFuseBypass, rootPerfFuseReadOnly,
+        graphicsDriver, freedrenoVersion, graphicsConfig,
         wrapper, wrapperConfig, emulator, fexVersion, boxVersion, fexPreset, boxPreset, exclusive, xinput, dinput,
         forceSsbs, syncCpu, startup, openGlDefaultInitialized, envVars,
         cpu64.joinToString(), cpu32.joinToString(), components.entries.sortedBy { it.key }.joinToString()
@@ -507,6 +522,14 @@ internal fun ContainerEditorV2(editId: Int?, onBack: () -> Unit, onCreated: () -
         container.setFsr4NpuSync(state.fsr4NpuSync)
         container.setFsr4Sharpness(state.fsr4Sharpness)
         container.setFsr4AntiThrottle(state.fsr4AntiThrottle)
+        container.setRootThermalMode(state.rootThermalMode)
+        container.setRootThermalAntiSticky(state.rootThermalAntiSticky)
+        container.setRootThermalWaltPrime(state.rootThermalWaltPrime)
+        container.setRootThermalBypassCharging(state.rootThermalBypassCharging)
+        container.setRootThermalCpuTarget(state.rootThermalCpuTarget)
+        container.setRootThermalBattTarget(state.rootThermalBattTarget)
+        container.setRootPerfFuseBypass(state.rootPerfFuseBypass)
+        container.setRootPerfFuseReadOnly(state.rootPerfFuseReadOnly)
         container.setDXWrapper(state.wrapper)
         container.setDXWrapperConfig(state.wrapperConfig)
         container.setBuiltinDecoder(state.builtinDecoder)
@@ -616,6 +639,12 @@ internal fun ContainerEditorV2(editId: Int?, onBack: () -> Unit, onCreated: () -
                     .put("fsr4NpuSync", state.fsr4NpuSync)
                     .put("fsr4Sharpness", state.fsr4Sharpness.toString())
                     .put("fsr4AntiThrottle", if (state.fsr4AntiThrottle) "1" else "0")
+                    .put(com.winlator.cmod.core.RootThermalManager.EXTRA_MODE, state.rootThermalMode)
+                    .put(com.winlator.cmod.core.RootThermalManager.EXTRA_ANTI_STICKY, if (state.rootThermalAntiSticky) "1" else "0")
+                    .put(com.winlator.cmod.core.RootThermalManager.EXTRA_WALT_PRIME, if (state.rootThermalWaltPrime) "1" else "0")
+                    .put(com.winlator.cmod.core.RootThermalManager.EXTRA_BYPASS_CHG, if (state.rootThermalBypassCharging) "1" else "0")
+                    .put(com.winlator.cmod.core.RootThermalManager.EXTRA_CPU_TARGET, state.rootThermalCpuTarget.toString())
+                    .put(com.winlator.cmod.core.RootThermalManager.EXTRA_BATT_TARGET, state.rootThermalBattTarget.toString())
                     .put("openGlDefaultInitialized", if (state.openGlDefaultInitialized) "1" else "0")
                     .put("autoMesaGlVersionOverride", "0"))
             }
@@ -967,6 +996,27 @@ private fun ContainerCategoryV2(
                 onNpuSyncChanged = { s.fsr4NpuSync = it },
                 onSharpnessChanged = { s.fsr4Sharpness = it },
                 onAntiThrottleChanged = { s.fsr4AntiThrottle = it },
+            )
+            RootThermalSettingsCard(
+                mode = s.rootThermalMode,
+                allowInherit = false,
+                antiSticky = s.rootThermalAntiSticky,
+                waltPrime = s.rootThermalWaltPrime,
+                bypassCharging = s.rootThermalBypassCharging,
+                cpuTargetC = s.rootThermalCpuTarget,
+                battTargetC = s.rootThermalBattTarget,
+                onModeChanged = { s.rootThermalMode = it },
+                onAntiStickyChanged = { s.rootThermalAntiSticky = it },
+                onWaltPrimeChanged = { s.rootThermalWaltPrime = it },
+                onBypassChargingChanged = { s.rootThermalBypassCharging = it },
+                onCpuTargetChanged = { s.rootThermalCpuTarget = it },
+                onBattTargetChanged = { s.rootThermalBattTarget = it },
+            )
+            RootPerfSettingsCard(
+                fuseBypass = s.rootPerfFuseBypass,
+                fuseReadOnly = s.rootPerfFuseReadOnly,
+                onFuseBypassChanged = { s.rootPerfFuseBypass = it },
+                onFuseReadOnlyChanged = { s.rootPerfFuseReadOnly = it },
             )
             SettingsCard {
                 SettingChoice(

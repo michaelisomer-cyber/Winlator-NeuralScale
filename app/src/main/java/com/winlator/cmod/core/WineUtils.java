@@ -291,10 +291,12 @@ public static void changeServicesStatus(Container container, String startupSelec
             // Configure all 4 possible gamepad slots
             for (int i = 0; i < 4; i++) {
                 if (exclusiveXInput) {
+                    registryEditor.setStringValue(joysticksKey, "Xbox 360 Controller (" + i + ")", value);
                     registryEditor.setStringValue(joysticksKey, "Generic HID Gamepad " + i, value);
                     registryEditor.setStringValue(joysticksKey, "ric HID Gamepad " + i, value);
                 }
                 else {
+                    registryEditor.removeValue(joysticksKey, "Xbox 360 Controller (" + i + ")");
                     registryEditor.removeValue(joysticksKey, "Generic HID Gamepad " + i);
                     registryEditor.removeValue(joysticksKey, "ric HID Gamepad " + i);
                 }

@@ -66,4 +66,39 @@ public class GamepadState {
         this.buttons = other.buttons;
         System.arraycopy(other.dpad, 0, this.dpad, 0, 4);
     }
+
+    public void clear() {
+        this.thumbLX = 0f;
+        this.thumbLY = 0f;
+        this.thumbRX = 0f;
+        this.thumbRY = 0f;
+        this.triggerL = 0f;
+        this.triggerR = 0f;
+        this.buttons = 0;
+        this.dpad[0] = false;
+        this.dpad[1] = false;
+        this.dpad[2] = false;
+        this.dpad[3] = false;
+    }
+
+    /** Merges another controller source (e.g., virtual on-screen controls) into this state. */
+    public void merge(GamepadState other) {
+        if (other == null) return;
+        this.buttons |= other.buttons;
+        for (int i = 0; i < 4; i++) {
+            this.dpad[i] = this.dpad[i] || other.dpad[i];
+        }
+        if (other.triggerL > this.triggerL) this.triggerL = other.triggerL;
+        if (other.triggerR > this.triggerR) this.triggerR = other.triggerR;
+        if (other.thumbLX * other.thumbLX + other.thumbLY * other.thumbLY
+                > this.thumbLX * this.thumbLX + this.thumbLY * this.thumbLY) {
+            this.thumbLX = other.thumbLX;
+            this.thumbLY = other.thumbLY;
+        }
+        if (other.thumbRX * other.thumbRX + other.thumbRY * other.thumbRY
+                > this.thumbRX * this.thumbRX + this.thumbRY * this.thumbRY) {
+            this.thumbRX = other.thumbRX;
+            this.thumbRY = other.thumbRY;
+        }
+    }
 }

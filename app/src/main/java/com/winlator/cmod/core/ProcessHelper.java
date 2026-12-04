@@ -82,14 +82,17 @@ public abstract class ProcessHelper {
 
     public static int exec(String command, String[] envp, File workingDir, Callback<Integer> terminationCallback) {
         Log.d("ProcessHelper", "cmd: " + command);
+        Log.d("ProcessHelper", "Splitting command: " + command);
+        String[] splitCommand = splitCommand(command);
+        return exec(splitCommand, envp, workingDir, terminationCallback);
+    }
 
+    public static int exec(String[] splitCommand, String[] envp, File workingDir, Callback<Integer> terminationCallback) {
         // Store env vars for future use
         EnvironmentManager.setEnvVars(envp);
 
         int pid = -1;
         try {
-            Log.d("ProcessHelper", "Splitting command: " + command);
-            String[] splitCommand = splitCommand(command);
             Log.d("ProcessHelper", "Split command result: " + Arrays.toString(splitCommand));
             Log.d("ProcessHelper", "Starting process...");
             ProcessBuilder pb = new ProcessBuilder(splitCommand);
@@ -119,7 +122,7 @@ public abstract class ProcessHelper {
 
         }
         catch (Exception e) {
-            Log.e("ProcessHelper", "Error executing command: " + command, e);
+            Log.e("ProcessHelper", "Error executing command: " + Arrays.toString(splitCommand), e);
         }
         return pid;
     }
@@ -311,6 +314,25 @@ public abstract class ProcessHelper {
         }
         catch (Exception e) {
             return "";
+        }
+    }
+
+    public static native int nativeSetProcessAffinity(int pid, int mask);
+    public static native int nativeGetProcessAffinity(int pid);
+
+    public static int setTaskAffinitySafe(int tid, int mask) {
+        if (tid <= 0 || mask == 0) return -1;
+        try {
+            return nativeSetProcessAffinity(tid, mask);
+        } catch (UnsatisfiedLinkError e) {
+            try {
+                System.loadLibrary("winlator");
+                return nativeSetProcessAffinity(tid, mask);
+            } catch (Throwable ignored) {
+                return -1;
+            }
+        } catch (Throwable ignored) {
+            return -1;
         }
     }
 

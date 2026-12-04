@@ -82,6 +82,19 @@ public class ControlElement {
     private float stickRadiusRatio = 0.14f;
     private float dynamicThumbX;
     private float dynamicThumbY;
+    // DroidDeck-style floating stick anchor + double-tap L3/R3 click state
+    private boolean stickAnchored = false;
+    private float stickAnchorX;
+    private float stickAnchorY;
+    private long stickDownMs = 0L;
+    private long lastStickUpMs = 0L;
+    private float stickDownX = 0f;
+    private float stickDownY = 0f;
+    private float stickMaxTravel = 0f;
+    private boolean stickClickHeld = false;
+    private static final long DROIDDECK_STICK_TAP_MS = 200L;
+    private static final long DROIDDECK_STICK_CLICK_WINDOW_MS = 300L;
+    private static final float DROIDDECK_FLOATING_CAPTURE_MULT = 2.15f;
     private short x;
     private short y;
     private boolean selected = false;
@@ -525,17 +538,18 @@ public class ControlElement {
         return (color & 0x00ffffff) | (scaledAlpha << 24);
     }
 
-    private static final int WINLATOR_BLUE = 0xff2184ff;
-    private static final int DARK_SURFACE = 0xff06111d;
-    private static final int EDGE_SOFT = 0xff7fa8d8;
+    private static final int WINLATOR_BLUE = 0xff1a9fff;
+    private static final int DARK_SURFACE = 0xff0a0b0d;
+    private static final int EDGE_SOFT = 0xff2c313a;
+    private static final int DECK_KNOB = 0xff2a2d33;
+    private static final int DECK_DPAD_BODY = 0xff15181e;
+    private static final int DECK_TEXT = 0xfff2f4f7;
 
-    
-    
     private int getThemeColor() {
         if (customColor != 0) return customColor;
         ControlsProfile profile = inputControlsView.getProfile();
         int schemeColor = profile != null ? profile.getThemeColor() : 0;
-        return schemeColor != 0 ? schemeColor : 0xffffffff;
+        return schemeColor != 0 ? schemeColor : WINLATOR_BLUE;
     }
 
     private boolean isVisuallyPressed() {
@@ -549,7 +563,9 @@ public class ControlElement {
     private void invalidateSelf() {
         Rect rect = getBoundingBox();
         int pad = Math.max(4, inputControlsView.getSnappingSize() * 2);
-        if (type == Type.STICK) pad = Math.max(pad, rect.width() / 4);
+        if (type == Type.STICK) {
+            pad = Math.max(pad, Math.max(rect.width(), rect.height()) * 2);
+        }
         if (type == Type.DYNAMIC_STICK) pad = Math.max(pad, getDynamicStickRadiusPixels() * 2);
         inputControlsView.invalidateElement(expandedBounds(rect, pad));
     }
@@ -580,42 +596,57 @@ public class ControlElement {
     }
 
     private int colorForText(String text) {
+        if (customColor != 0) return customColor;
+        if (text != null) {
+            String t = text.trim();
+            if ("A".equalsIgnoreCase(t)) return 0xff38d86b;
+            if ("B".equalsIgnoreCase(t)) return 0xffff5c5c;
+            if ("X".equalsIgnoreCase(t)) return 0xff38a8ff;
+            if ("Y".equalsIgnoreCase(t)) return 0xffffd54f;
+        }
         return getThemeColor();
+    }
+
+    private String formatDeckLabel(String raw) {
+        if (raw == null) return "";
+        String t = raw.trim();
+        if ("SELECT".equalsIgnoreCase(t) || "BACK".equalsIgnoreCase(t)) return "\u29c9";
+        if ("START".equalsIgnoreCase(t)) return "\u2630";
+        return raw;
     }
 
     private void drawSoftRoundRect(Canvas canvas, float left, float top, float right, float bottom, float radius, boolean active) {
         Paint paint = inputControlsView.getPaint();
+        int accent = getThemeColor();
 
-        
-        setupPaint(paint, Paint.Style.STROKE, withAlpha(getThemeColor(), active ? 64 : 16), Math.max(1f, inputControlsView.getSnappingSize() * 0.55f * scale));
+        // DroidDeck dark carbon surface + subtle active wash
+        setupPaint(paint, Paint.Style.FILL, active ? withAlpha(accent, 148) : withAlpha(DARK_SURFACE, 152), 0);
         canvas.drawRoundRect(left, top, right, bottom, radius, radius, paint);
 
-        setupPaint(paint, Paint.Style.STROKE, withAlpha(EDGE_SOFT, active ? 70 : 28), Math.max(1f, inputControlsView.getSnappingSize() * 0.22f * scale));
-        canvas.drawRoundRect(left, top, right, bottom, radius, radius, paint);
+        if (active) {
+            setupPaint(paint, Paint.Style.STROKE, withAlpha(accent, 76), Math.max(1.5f, inputControlsView.getSnappingSize() * 0.48f * scale));
+            canvas.drawRoundRect(left, top, right, bottom, radius, radius, paint);
+        }
 
-        setupPaint(paint, Paint.Style.FILL, active ? withAlpha(getThemeColor(), 190) : withAlpha(DARK_SURFACE, 135), 0);
+        setupPaint(paint, Paint.Style.STROKE, active ? withAlpha(accent, 245) : withAlpha(EDGE_SOFT, 195),
+                Math.max(1.5f, inputControlsView.getSnappingSize() * (active ? 0.24f : 0.16f) * scale));
         canvas.drawRoundRect(left, top, right, bottom, radius, radius, paint);
-
-        
-        float inset = Math.max(1f, inputControlsView.getSnappingSize() * 0.35f * scale);
-        setupPaint(paint, Paint.Style.STROKE, withAlpha(0xffffffff, active ? 58 : 24), Math.max(1f, inputControlsView.getSnappingSize() * 0.08f * scale));
-        canvas.drawRoundRect(left + inset, top + inset, right - inset, bottom - inset, Math.max(0, radius - inset), Math.max(0, radius - inset), paint);
     }
 
     private void drawSoftCircle(Canvas canvas, float cx, float cy, float radius, boolean active, int accentColor, boolean fillActive) {
         Paint paint = inputControlsView.getPaint();
 
-        setupPaint(paint, Paint.Style.STROKE, withAlpha(getThemeColor(), active ? 72 : 18), Math.max(1f, inputControlsView.getSnappingSize() * 0.55f * scale));
+        setupPaint(paint, Paint.Style.FILL, active && fillActive ? withAlpha(accentColor, 156) : withAlpha(DARK_SURFACE, 156), 0);
         canvas.drawCircle(cx, cy, radius, paint);
 
-        setupPaint(paint, Paint.Style.STROKE, withAlpha(EDGE_SOFT, active ? 74 : 30), Math.max(1f, inputControlsView.getSnappingSize() * 0.20f * scale));
-        canvas.drawCircle(cx, cy, radius, paint);
+        if (active) {
+            setupPaint(paint, Paint.Style.STROKE, withAlpha(accentColor, 82), Math.max(1.5f, inputControlsView.getSnappingSize() * 0.50f * scale));
+            canvas.drawCircle(cx, cy, radius, paint);
+        }
 
-        setupPaint(paint, Paint.Style.FILL, active && fillActive ? withAlpha(accentColor, 190) : withAlpha(DARK_SURFACE, 140), 0);
+        setupPaint(paint, Paint.Style.STROKE, active ? withAlpha(accentColor, 248) : withAlpha(EDGE_SOFT, 200),
+                Math.max(1.5f, inputControlsView.getSnappingSize() * (active ? 0.24f : 0.16f) * scale));
         canvas.drawCircle(cx, cy, radius, paint);
-
-        setupPaint(paint, Paint.Style.STROKE, withAlpha(0xffffffff, active ? 44 : 18), Math.max(1f, inputControlsView.getSnappingSize() * 0.08f * scale));
-        canvas.drawCircle(cx, cy, radius * 0.88f, paint);
     }
 
     private void drawTriangle(Canvas canvas, float cx, float cy, float size, int direction, int color) {
@@ -706,41 +737,70 @@ public class ControlElement {
                     drawIcon(canvas, cx, cy, w, h, iconId);
                 }
                 else {
-                    int textColor = active ? 0xffffffff : accent;
-                    drawCenteredText(canvas, label, cx, cy, w * 0.55f, snappingSize * 2.1f * scale, textColor);
+                    String deckLabel = formatDeckLabel(label);
+                    int textColor = active ? 0xffffffff : (faceButton ? accent : DECK_TEXT);
+                    paint.setFakeBoldText(true);
+                    drawCenteredText(canvas, deckLabel, cx, cy, w * 0.62f, snappingSize * 2.2f * scale, textColor);
+                    paint.setFakeBoldText(false);
                 }
                 break;
             }
 
             case D_PAD: {
+                // DroidDeck unified single-piece rounded cross D-Pad
                 float cx = boundingBox.centerX();
                 float cy = boundingBox.centerY();
+                float size = Math.min(boundingBox.width(), boundingBox.height()) * 0.86f;
+                float half = size * 0.5f;
+                float thick = size / 6.0f;
+                float armCorner = Math.max(4f, snappingSize * 0.85f * scale);
+                int accent = getThemeColor();
 
-                
-                
-                
-                
-                float base = Math.min(boundingBox.width(), boundingBox.height());
-                float piece = base * 0.30f;       
-                float dist = piece * 1.15f;       
-                float centerSize = piece * 0.26f; 
+                // Soft circular backdrop halo like Steam Deck pad well
+                setupPaint(paint, Paint.Style.FILL, withAlpha(DARK_SURFACE, 115), 0);
+                canvas.drawCircle(cx, cy, half * 1.06f, paint);
+                setupPaint(paint, Paint.Style.STROKE, withAlpha(EDGE_SOFT, 145), Math.max(1f, snappingSize * 0.14f * scale));
+                canvas.drawCircle(cx, cy, half * 1.06f, paint);
 
-                
-                setupPaint(paint, Paint.Style.FILL, withAlpha(DARK_SURFACE, active ? 72 : 42), 0);
-                canvas.drawRoundRect(
-                        cx - centerSize * 0.5f,
-                        cy - centerSize * 0.5f,
-                        cx + centerSize * 0.5f,
-                        cy + centerSize * 0.5f,
-                        centerSize * 0.22f,
-                        centerSize * 0.22f,
-                        paint
-                );
+                boolean upOn = states.length > 0 && states[0];
+                boolean rightOn = states.length > 1 && states[1];
+                boolean downOn = states.length > 2 && states[2];
+                boolean leftOn = states.length > 3 && states[3];
 
-                drawDPadPiece(canvas, cx, cy - dist, piece, 0, states.length > 0 && states[0]);
-                drawDPadPiece(canvas, cx + dist, cy, piece, 1, states.length > 1 && states[1]);
-                drawDPadPiece(canvas, cx, cy + dist, piece, 2, states.length > 2 && states[2]);
-                drawDPadPiece(canvas, cx - dist, cy, piece, 3, states.length > 3 && states[3]);
+                // Vertical & horizontal cross body
+                setupPaint(paint, Paint.Style.FILL, withAlpha(DECK_KNOB, 210), 0);
+                canvas.drawRoundRect(cx - thick, cy - half, cx + thick, cy + half, armCorner, armCorner, paint);
+                canvas.drawRoundRect(cx - half, cy - thick, cx + half, cy + thick, armCorner, armCorner, paint);
+
+                // Active directional arm highlights
+                if (upOn) {
+                    setupPaint(paint, Paint.Style.FILL, withAlpha(accent, 225), 0);
+                    canvas.drawRoundRect(cx - thick, cy - half, cx + thick, cy - thick * 0.4f, armCorner, armCorner, paint);
+                }
+                if (rightOn) {
+                    setupPaint(paint, Paint.Style.FILL, withAlpha(accent, 225), 0);
+                    canvas.drawRoundRect(cx + thick * 0.4f, cy - thick, cx + half, cy + thick, armCorner, armCorner, paint);
+                }
+                if (downOn) {
+                    setupPaint(paint, Paint.Style.FILL, withAlpha(accent, 225), 0);
+                    canvas.drawRoundRect(cx - thick, cy + thick * 0.4f, cx + thick, cy + half, armCorner, armCorner, paint);
+                }
+                if (leftOn) {
+                    setupPaint(paint, Paint.Style.FILL, withAlpha(accent, 225), 0);
+                    canvas.drawRoundRect(cx - half, cy - thick, cx - thick * 0.4f, cy + thick, armCorner, armCorner, paint);
+                }
+
+                // Center pivot depression
+                setupPaint(paint, Paint.Style.FILL, withAlpha(DECK_DPAD_BODY, 185), 0);
+                canvas.drawCircle(cx, cy, thick * 0.52f, paint);
+
+                // Crisp directional chevrons
+                float arrowDist = (half + thick) * 0.52f;
+                float arrowSize = thick * 0.38f;
+                drawTriangle(canvas, cx, cy - arrowDist, arrowSize, 0, upOn ? withAlpha(0xffffffff, 255) : withAlpha(DECK_TEXT, 210));
+                drawTriangle(canvas, cx + arrowDist, cy, arrowSize, 1, rightOn ? withAlpha(0xffffffff, 255) : withAlpha(DECK_TEXT, 210));
+                drawTriangle(canvas, cx, cy + arrowDist, arrowSize, 2, downOn ? withAlpha(0xffffffff, 255) : withAlpha(DECK_TEXT, 210));
+                drawTriangle(canvas, cx - arrowDist, cy, arrowSize, 3, leftOn ? withAlpha(0xffffffff, 255) : withAlpha(DECK_TEXT, 210));
                 break;
             }
 
@@ -832,39 +892,64 @@ public class ControlElement {
             }
 
             case STICK: {
-                float cx = boundingBox.centerX();
-                float cy = boundingBox.centerY();
+                float homeCx = boundingBox.centerX();
+                float homeCy = boundingBox.centerY();
                 float outer = boundingBox.height() * 0.5f;
-                float innerRing = outer * 0.52f;
-                float thumbRadius = outer * 0.42f;
+                float thumbRadius = outer * 0.45f;
+                int accent = getThemeColor();
+                boolean touching = currentPointerId != -1;
+                float cx = (touching && stickAnchored) ? stickAnchorX : homeCx;
+                float cy = (touching && stickAnchored) ? stickAnchorY : homeCy;
 
-                
-                setupPaint(paint, Paint.Style.FILL, withAlpha(DARK_SURFACE, active ? 155 : 118), 0);
+                // Subtle ghost home ring when the floating stick is anchored away from home
+                if (touching && stickAnchored && Math.hypot(cx - homeCx, cy - homeCy) > 6f) {
+                    setupPaint(paint, Paint.Style.STROKE, withAlpha(EDGE_SOFT, 95), Math.max(1f, snappingSize * 0.12f * scale));
+                    canvas.drawCircle(homeCx, homeCy, outer * 0.45f, paint);
+                }
+
+                // DroidDeck outer travel well
+                setupPaint(paint, Paint.Style.FILL, withAlpha(DARK_SURFACE, touching ? 150 : 120), 0);
                 canvas.drawCircle(cx, cy, outer, paint);
 
-                
-                setupPaint(paint, Paint.Style.STROKE, withAlpha(EDGE_SOFT, active ? 62 : 26), Math.max(1f, snappingSize * 0.20f * scale));
-                canvas.drawCircle(cx, cy, outer * 0.96f, paint);
-                setupPaint(paint, Paint.Style.STROKE, withAlpha(getThemeColor(), active ? 72 : 20), Math.max(1f, snappingSize * 0.50f * scale));
+                setupPaint(paint, Paint.Style.STROKE, touching
+                        ? withStickFeedbackAlpha(accent, 235)
+                        : withAlpha(EDGE_SOFT, 200),
+                        Math.max(1.5f, snappingSize * (touching ? 0.24f : 0.16f) * scale));
                 canvas.drawCircle(cx, cy, outer * 0.98f, paint);
 
-                
-                setupPaint(paint, Paint.Style.STROKE, currentPointerId != -1
-                        ? withStickFeedbackAlpha(getThemeColor(), 235) : withAlpha(getThemeColor(), active ? 235 : 205),
-                        Math.max(1f, snappingSize * 0.22f * scale));
-                canvas.drawCircle(cx, cy, innerRing, paint);
+                float thumbstickX = touching ? getCurrentPosition().x : homeCx;
+                float thumbstickY = touching ? getCurrentPosition().y : homeCy;
 
-                float thumbstickX = getCurrentPosition().x;
-                float thumbstickY = getCurrentPosition().y;
+                // Radial tether line when deflected
+                if (touching && Math.hypot(thumbstickX - cx, thumbstickY - cy) > 4f) {
+                    setupPaint(paint, Paint.Style.STROKE, withStickFeedbackAlpha(accent, 120),
+                            Math.max(1.5f, snappingSize * 0.14f * scale));
+                    canvas.drawLine(cx, cy, thumbstickX, thumbstickY, paint);
+                }
 
-                setupPaint(paint, Paint.Style.FILL, currentPointerId != -1
-                        ? withStickFeedbackAlpha(getThemeColor(), 180) : withAlpha(DARK_SURFACE, 190), 0);
+                // DroidDeck tactile thumb cap
+                setupPaint(paint, Paint.Style.FILL, (touching || stickClickHeld)
+                        ? withStickFeedbackAlpha(accent, stickClickHeld ? 235 : 185)
+                        : withAlpha(DECK_KNOB, 215), 0);
                 canvas.drawCircle(thumbstickX, thumbstickY, thumbRadius, paint);
 
-                setupPaint(paint, Paint.Style.STROKE, currentPointerId != -1
-                        ? withStickFeedbackAlpha(0xffffffff, 245) : withAlpha(EDGE_SOFT, 45),
-                        Math.max(1f, snappingSize * 0.12f * scale));
+                setupPaint(paint, Paint.Style.STROKE, touching
+                        ? withStickFeedbackAlpha(0xffffffff, 240)
+                        : withAlpha(EDGE_SOFT, 180),
+                        Math.max(1.2f, snappingSize * 0.14f * scale));
                 canvas.drawCircle(thumbstickX, thumbstickY, thumbRadius * 0.96f, paint);
+
+                // Clean L / R center glyph like DroidDeck StickView
+                Binding fb = getBindingAt(0);
+                String stickGlyph = (fb == Binding.GAMEPAD_RIGHT_THUMB_UP || fb == Binding.GAMEPAD_RIGHT_THUMB_DOWN
+                        || fb == Binding.GAMEPAD_RIGHT_THUMB_LEFT || fb == Binding.GAMEPAD_RIGHT_THUMB_RIGHT) ? "R"
+                        : (fb.isGamepad() ? "L" : "");
+                if (!stickGlyph.isEmpty()) {
+                    paint.setFakeBoldText(true);
+                    drawCenteredText(canvas, stickGlyph, thumbstickX, thumbstickY, thumbRadius * 0.9f,
+                            thumbRadius * 0.72f, touching ? 0xffffffff : withAlpha(DECK_TEXT, 195));
+                    paint.setFakeBoldText(false);
+                }
                 break;
             }
 
@@ -969,13 +1054,67 @@ public class ControlElement {
         return getBoundingBox().contains((int)(x + 0.5f), (int)(y + 0.5f));
     }
 
+    /**
+     * DroidDeck-style hit slack helper: returns center distance if (x, y) is within
+     * boundingBox expanded by slackFraction * min(w, h) / 2, or -1f otherwise.
+     */
+    public float distanceIfWithinSlack(float x, float y, float slackFraction) {
+        if (currentPointerId != -1) return -1f;
+        Rect b = getBoundingBox();
+        float cx = b.centerX();
+        float cy = b.centerY();
+        float slack = Math.min(b.width(), b.height()) * 0.5f * slackFraction;
+        if (type == Type.BUTTON && shape == Shape.CIRCLE) {
+            float reach = Math.min(b.width(), b.height()) * 0.5f + slack;
+            float d = (float) Math.hypot(x - cx, y - cy);
+            return d <= reach ? d : -1f;
+        }
+        if (x >= b.left - slack && x <= b.right + slack && y >= b.top - slack && y <= b.bottom + slack) {
+            return (float) Math.hypot(x - cx, y - cy);
+        }
+        return -1f;
+    }
+
+    /**
+     * DroidDeck-style adaptive floating stick capture: allows thumb placement anywhere near the
+     * stick's natural resting zone (up to 2.15x radius on the same screen half) and anchors
+     * (0, 0) neutral right where the thumb touches!
+     */
+    public float floatingStickCaptureDistance(float x, float y) {
+        if (type != Type.STICK || currentPointerId != -1) return -1f;
+        Rect b = getBoundingBox();
+        float cx = b.centerX();
+        float cy = b.centerY();
+        int screenW = inputControlsView.getMaxWidth();
+        if (screenW > 0) {
+            boolean stickLeftHalf = cx < screenW * 0.5f;
+            if (stickLeftHalf && x > screenW * 0.55f) return -1f;
+            if (!stickLeftHalf && x < screenW * 0.45f) return -1f;
+        }
+        float radius = Math.max(b.width(), b.height()) * 0.5f;
+        float limit = radius * DROIDDECK_FLOATING_CAPTURE_MULT;
+        float dist = (float) Math.hypot(x - cx, y - cy);
+        return dist <= limit ? dist : -1f;
+    }
+
+    private Binding stickClickBinding() {
+        Binding fb = getBindingAt(0);
+        if (fb == Binding.GAMEPAD_LEFT_THUMB_UP || fb == Binding.GAMEPAD_LEFT_THUMB_DOWN
+                || fb == Binding.GAMEPAD_LEFT_THUMB_LEFT || fb == Binding.GAMEPAD_LEFT_THUMB_RIGHT) {
+            return Binding.GAMEPAD_BUTTON_L3;
+        }
+        if (fb == Binding.GAMEPAD_RIGHT_THUMB_UP || fb == Binding.GAMEPAD_RIGHT_THUMB_DOWN
+                || fb == Binding.GAMEPAD_RIGHT_THUMB_LEFT || fb == Binding.GAMEPAD_RIGHT_THUMB_RIGHT) {
+            return Binding.GAMEPAD_BUTTON_R3;
+        }
+        return Binding.NONE;
+    }
+
     private boolean isKeepButtonPressedAfterMinTime() {
         Binding binding = getBindingAt(0);
         return !toggleSwitch && (binding == Binding.GAMEPAD_BUTTON_L3 || binding == Binding.GAMEPAD_BUTTON_R3);
     }
 
-    
-    
     private void setButtonBindingsActive(boolean active) {
         for (int i = 0; i < bindings.length; i++) {
             if (bindings[i] != Binding.NONE) inputControlsView.handleInputEvent(bindings[i], active);
@@ -984,41 +1123,65 @@ public class ControlElement {
 
     public boolean handleTouchDown(int pointerId, float x, float y) {
         if (currentPointerId == -1 && containsPoint(x, y)) {
-            currentPointerId = pointerId;
-            invalidateSelf();
-            if (type == Type.BUTTON) {
-                if (mouseMoveMode) {
-                    setButtonBindingsActive(true);
-                    inputControlsView.getTouchpadView().mouseMove(x, y, MotionEvent.ACTION_DOWN);
-                    invalidateSelf();
-                    return true;
-                }
-                if (isKeepButtonPressedAfterMinTime()) touchTime = System.currentTimeMillis();
-                if (!toggleSwitch || !selected) {
-                    setButtonBindingsActive(true);
-                }
-                invalidateSelf();
-                return true;
-            }
-            else if (type == Type.RANGE_BUTTON) {
-                scroller.handleTouchDown(x, y);
-                invalidateSelf();
-                return true;
-            }
-            else {
-                if (type == Type.TRACKPAD || type == Type.DYNAMIC_STICK) {
-                    if (currentPosition == null) currentPosition = new PointF();
-                    currentPosition.set(x, y);
-                }
-                if (type == Type.DYNAMIC_STICK) {
-                    dynamicThumbX = x;
-                    dynamicThumbY = y;
-                    invalidateSelf();
-                }
-                return handleTouchMove(pointerId, x, y);
-            }
+            return handleTouchDownForced(pointerId, x, y);
         }
-        else return false;
+        return false;
+    }
+
+    public boolean handleTouchDownForced(int pointerId, float x, float y) {
+        if (currentPointerId != -1) return false;
+        currentPointerId = pointerId;
+        invalidateSelf();
+        if (type == Type.BUTTON) {
+            if (mouseMoveMode) {
+                setButtonBindingsActive(true);
+                inputControlsView.getTouchpadView().mouseMove(x, y, MotionEvent.ACTION_DOWN);
+                invalidateSelf();
+                return true;
+            }
+            if (isKeepButtonPressedAfterMinTime()) touchTime = System.currentTimeMillis();
+            if (!toggleSwitch || !selected) {
+                setButtonBindingsActive(true);
+            }
+            invalidateSelf();
+            return true;
+        }
+        else if (type == Type.RANGE_BUTTON) {
+            scroller.handleTouchDown(x, y);
+            invalidateSelf();
+            return true;
+        }
+        else {
+            if (type == Type.STICK) {
+                long now = System.currentTimeMillis();
+                stickAnchored = !inputControlsView.isEditMode();
+                stickAnchorX = stickAnchored ? x : getBoundingBox().centerX();
+                stickAnchorY = stickAnchored ? y : getBoundingBox().centerY();
+                stickDownMs = now;
+                stickDownX = x;
+                stickDownY = y;
+                stickMaxTravel = 0f;
+                if (currentPosition == null) currentPosition = new PointF();
+                currentPosition.set(stickAnchorX, stickAnchorY);
+                // DroidDeck double-tap & hold = L3 / R3 stick click
+                Binding clickBind = stickClickBinding();
+                if (clickBind != Binding.NONE && lastStickUpMs > 0L && (now - lastStickUpMs) < DROIDDECK_STICK_CLICK_WINDOW_MS) {
+                    stickClickHeld = true;
+                    inputControlsView.handleInputEvent(clickBind, true);
+                }
+                invalidateSelf();
+            }
+            else if (type == Type.TRACKPAD || type == Type.DYNAMIC_STICK) {
+                if (currentPosition == null) currentPosition = new PointF();
+                currentPosition.set(x, y);
+            }
+            if (type == Type.DYNAMIC_STICK) {
+                dynamicThumbX = x;
+                dynamicThumbY = y;
+                invalidateSelf();
+            }
+            return handleTouchMove(pointerId, x, y);
+        }
     }
 
     private boolean usesNativeGamepadDPad() {
@@ -1053,6 +1216,10 @@ public class ControlElement {
                     radius = getDynamicStickRadiusPixels();
                     offsetX = x - currentPosition.x;
                     offsetY = y - currentPosition.y;
+                } else if (type == Type.STICK && stickAnchored) {
+                    offsetX = x - stickAnchorX;
+                    offsetY = y - stickAnchorY;
+                    stickMaxTravel = Math.max(stickMaxTravel, (float) Math.hypot(x - stickDownX, y - stickDownY));
                 } else {
                     float localX = x - boundingBox.left;
                     float localY = y - boundingBox.top;
@@ -1062,9 +1229,9 @@ public class ControlElement {
 
                 float distanceSquared = offsetX * offsetX + offsetY * offsetY;
                 if (distanceSquared > radius * radius) {
-                    float scale = radius / (float)Math.sqrt(distanceSquared);
-                    offsetX *= scale;
-                    offsetY *= scale;
+                    float scaleFactor = radius / (float)Math.sqrt(distanceSquared);
+                    offsetX *= scaleFactor;
+                    offsetY *= scaleFactor;
                 }
 
                 deltaX = Mathf.clamp(offsetX / radius, -1, 1);
@@ -1073,12 +1240,18 @@ public class ControlElement {
 
             if (type == Type.STICK || type == Type.DYNAMIC_STICK) {
                 if (currentPosition == null) currentPosition = new PointF();
-                float visualX = type == Type.DYNAMIC_STICK ? currentPosition.x + deltaX * radius
-                        : boundingBox.left + deltaX * radius + radius;
-                float visualY = type == Type.DYNAMIC_STICK ? currentPosition.y + deltaY * radius
-                        : boundingBox.top + deltaY * radius + radius;
-                // Keep the analog values precise, but redraw only when the thumb
-                // has moved by at least half a screen pixel.
+                float visualX;
+                float visualY;
+                if (type == Type.DYNAMIC_STICK) {
+                    visualX = currentPosition.x + deltaX * radius;
+                    visualY = currentPosition.y + deltaY * radius;
+                } else if (stickAnchored) {
+                    visualX = stickAnchorX + deltaX * radius;
+                    visualY = stickAnchorY + deltaY * radius;
+                } else {
+                    visualX = boundingBox.left + deltaX * radius + radius;
+                    visualY = boundingBox.top + deltaY * radius + radius;
+                }
                 boolean redraw;
                 if (type == Type.DYNAMIC_STICK) {
                     redraw = Math.abs(dynamicThumbX - visualX) >= 0.5f ||
@@ -1093,24 +1266,20 @@ public class ControlElement {
                              Math.abs(currentPosition.y - visualY) >= 0.5f;
                     if (redraw) currentPosition.set(visualX, visualY);
                 }
-                float adjDeltaX = (Math.abs(deltaX) < Math.abs(deltaY) * STICK_CROSS_ZONE) ? 0 : deltaX;
-                float adjDeltaY = (Math.abs(deltaY) < Math.abs(deltaX) * STICK_CROSS_ZONE) ? 0 : deltaY;
-                
+
                 Binding firstBinding = getBindingAt(0);
                 if (firstBinding.isGamepad()) {
+                    // DroidDeck smooth 360-degree radial response (zero axial snapping!)
                     float magnitude = (float) Math.sqrt(deltaX * deltaX + deltaY * deltaY);
-                    float finalX = 0;
-                    float finalY = 0;
+                    float finalX = 0f;
+                    float finalY = 0f;
+                    float effDeadZone = Math.min(deadZone, 0.12f);
 
-                    if (magnitude > deadZone) {
+                    if (magnitude > effDeadZone) {
                         float normalizedX = deltaX / magnitude;
                         float normalizedY = deltaY / magnitude;
-                        // Keep the legacy response at the default fixed-stick dead zone.
-                        // Custom dead zones and the floating stick ramp smoothly from zero.
-                        float responseStart = type == Type.STICK && deadZone == STICK_DEAD_ZONE
-                                ? 0.01f : deadZone;
-                        float scaledMagnitude = Math.max(0f, magnitude - responseStart) * STICK_SENSITIVITY;
-                        scaledMagnitude = Math.min(scaledMagnitude, 1.0f);
+                        float scaledMagnitude = (magnitude - effDeadZone) / Math.max(0.01f, 1.0f - effDeadZone);
+                        scaledMagnitude = Math.min(1.0f, Math.max(0f, scaledMagnitude));
                         finalX = normalizedX * scaledMagnitude;
                         finalY = normalizedY * scaledMagnitude;
                     }
@@ -1120,6 +1289,8 @@ public class ControlElement {
                         this.states[i] = true;
                     }
                 } else {
+                    float adjDeltaX = (Math.abs(deltaX) < Math.abs(deltaY) * STICK_CROSS_ZONE) ? 0 : deltaX;
+                    float adjDeltaY = (Math.abs(deltaY) < Math.abs(deltaX) * STICK_CROSS_ZONE) ? 0 : deltaY;
                     final boolean up = adjDeltaY <= -deadZone;
                     final boolean right = adjDeltaX >= deadZone;
                     final boolean down = adjDeltaY >= deadZone;
@@ -1140,33 +1311,27 @@ public class ControlElement {
                 return true;
             }
             else if (type == Type.TRACKPAD) {
-                
                 Binding firstBinding = getBindingAt(0);
                 if (firstBinding.isGamepad()) {
-                    
                     if (interpolator == null) interpolator = new CubicBezierInterpolator();
                     interpolator.set(0.075f, 0.95f, 0.45f, 0.95f);
-                    
+
                     float valueX = deltaX;
                     float valueY = deltaY;
                     if (Math.abs(valueX) > TRACKPAD_ACCELERATION_THRESHOLD) valueX *= STICK_SENSITIVITY;
                     if (Math.abs(valueY) > TRACKPAD_ACCELERATION_THRESHOLD) valueY *= STICK_SENSITIVITY;
-                    
+
                     float interpX = interpolator.getInterpolation(Math.min(1.0f, Math.abs(valueX / TRACKPAD_MAX_SPEED)));
                     float interpY = interpolator.getInterpolation(Math.min(1.0f, Math.abs(valueY / TRACKPAD_MAX_SPEED)));
-                    
+
                     float finalX = Mathf.clamp(interpX * Mathf.sign(valueX), -1, 1);
                     float finalY = Mathf.clamp(interpY * Mathf.sign(valueY), -1, 1);
-                    
-                    
+
                     inputControlsView.handleStickInput(firstBinding, finalX, finalY);
-                    
-                    
                     for (byte i = 0; i < 4; i++) {
                         this.states[i] = true;
                     }
                 } else {
-                    
                     final boolean[] states = {deltaY <= -TRACKPAD_MIN_SPEED, deltaX >= TRACKPAD_MIN_SPEED, deltaY >= TRACKPAD_MIN_SPEED, deltaX <= -TRACKPAD_MIN_SPEED};
                     int cursorDx = 0;
                     int cursorDy = 0;
@@ -1197,15 +1362,24 @@ public class ControlElement {
                 }
             }
             else {
+                // DroidDeck 8-way radial sector D-Pad detection
                 boolean dpadStateChanged = false;
+                float mag = (float) Math.hypot(deltaX, deltaY);
+                boolean up = false, right = false, down = false, left = false;
+                if (mag >= 0.16f) {
+                    int sector = (int) (((Math.toDegrees(Math.atan2(deltaY, deltaX)) + 360.0 + 22.5) % 360.0) / 45.0);
+                    switch (sector) {
+                        case 0: right = true; break;
+                        case 1: right = true; down = true; break;
+                        case 2: down = true; break;
+                        case 3: down = true; left = true; break;
+                        case 4: left = true; break;
+                        case 5: left = true; up = true; break;
+                        case 6: up = true; break;
+                        default: up = true; right = true; break;
+                    }
+                }
                 if (usesNativeGamepadDPad()) {
-                    // Retain a direction until the finger moves slightly inside
-                    // the threshold. This avoids rapid release/press oscillation.
-                    final float releaseZone = DPAD_DEAD_ZONE - 0.05f;
-                    final boolean up = deltaY <= -(states[0] ? releaseZone : DPAD_DEAD_ZONE);
-                    final boolean right = deltaX >= (states[1] ? releaseZone : DPAD_DEAD_ZONE);
-                    final boolean down = deltaY >= (states[2] ? releaseZone : DPAD_DEAD_ZONE);
-                    final boolean left = deltaX <= -(states[3] ? releaseZone : DPAD_DEAD_ZONE);
                     if (states[0] == up && states[1] == right &&
                         states[2] == down && states[3] == left) return true;
                     inputControlsView.handleDPadInput(up, right, down, left);
@@ -1216,10 +1390,6 @@ public class ControlElement {
                     dpadStateChanged = true;
                 }
                 else {
-                    final boolean up = deltaY <= -DPAD_DEAD_ZONE;
-                    final boolean right = deltaX >= DPAD_DEAD_ZONE;
-                    final boolean down = deltaY >= DPAD_DEAD_ZONE;
-                    final boolean left = deltaX <= -DPAD_DEAD_ZONE;
                     for (byte i = 0; i < 4; i++) {
                         float value = i == 1 || i == 3 ? deltaX : deltaY;
                         Binding binding = getBindingAt(i);
@@ -1249,8 +1419,6 @@ public class ControlElement {
                 return true;
             }
 
-            // The trackpad draws only its pressed state, updated on touch down/up.
-            // Moving the finger changes the input, but not the trackpad artwork.
             return true;
         }
         else if (pointerId == currentPointerId && type == Type.RANGE_BUTTON) {
@@ -1287,10 +1455,23 @@ public class ControlElement {
                 }
             }
             else if (type == Type.RANGE_BUTTON || type == Type.D_PAD || type == Type.STICK || type == Type.TRACKPAD || type == Type.DYNAMIC_STICK) {
-                
-                
-                
-                
+                if (type == Type.STICK) {
+                    long now = System.currentTimeMillis();
+                    float slop = Math.max(12f, inputControlsView.getSnappingSize() * 1.2f);
+                    if (!stickClickHeld && (now - stickDownMs) <= DROIDDECK_STICK_TAP_MS && stickMaxTravel <= slop) {
+                        lastStickUpMs = now;
+                    } else {
+                        lastStickUpMs = 0L;
+                    }
+                    if (stickClickHeld) {
+                        Binding clickBind = stickClickBinding();
+                        if (clickBind != Binding.NONE) {
+                            inputControlsView.handleInputEvent(clickBind, false);
+                        }
+                        stickClickHeld = false;
+                    }
+                    stickAnchored = false;
+                }
                 if ((type == Type.STICK || type == Type.DYNAMIC_STICK || type == Type.TRACKPAD) && getBindingAt(0).isGamepad()) {
                     inputControlsView.handleStickInput(getBindingAt(0), 0f, 0f);
                     for (byte i = 0; i < states.length; i++) states[i] = false;

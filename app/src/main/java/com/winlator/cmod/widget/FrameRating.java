@@ -27,7 +27,11 @@ public class FrameRating extends FrameLayout implements Runnable {
     private Context context;
     private long lastTime = 0;
     private int frameCount = 0;
-    private float lastFPS = 0;
+    private volatile float lastFPS = 0;
+
+    public float getLastFps() {
+        return lastFPS;
+    }
     private long nativeFrameCount, nativeElapsedMs;
     private String totalRAM = null;
     private final TextView tvFPS;

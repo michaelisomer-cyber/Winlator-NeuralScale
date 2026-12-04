@@ -220,9 +220,13 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             navigationView.setCheckedItem(menuItemId);
             selectBottomDestination(menuItemId);
 
-            if (!ImageFsInstaller.installIfNeeded(this, () -> requestAppPermissions())) {
+            if (!ImageFsInstaller.installIfNeeded(this, () -> {
+                requestAppPermissions();
+                com.winlator.cmod.ui.RootOnboardingDialog.showIfNeeded(this, containerManager);
+            })) {
                 if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
                     startForegroundService(notificationService);
+                com.winlator.cmod.ui.RootOnboardingDialog.showIfNeeded(this, containerManager);
             }
         }
     }

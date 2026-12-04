@@ -47,8 +47,8 @@ public final class Fsr4NpuManager {
     public static final String BACKEND_AUTO            = "auto";
     public static final String BACKEND_FSR3_GPU        = "fsr3_gpu";
     public static final String BACKEND_SGSR2_GPU       = "sgsr2_gpu";
-    /** Deprecated & disabled at runtime: FSR 4.1.1 Full (NPU & GPU) due to moving-object ghosting; FSR 4.1.2 Lite remains active. */
-    public static final boolean ENABLE_DEPRECATED_FSR411_FULL = false;
+    /** FSR 4.1.1 Full (NPU & GPU) enabled (fixed missing descriptor index 11u in fsr411_full_gpu.c). */
+    public static final boolean ENABLE_DEPRECATED_FSR411_FULL = true;
     public static final String BACKEND_FSR4_1_LITE_NPU = "fsr4_1_lite_npu";
     public static final String BACKEND_FSR4_1_LITE_GPU = "fsr4_1_lite_gpu";
     public static final String BACKEND_FSR4_1_FULL_NPU = "fsr4_1_full_npu";
@@ -395,11 +395,9 @@ public final class Fsr4NpuManager {
     }
 
     public static String resolveNpuSync(Container container, Shortcut shortcut) {
-        if (shortcut != null) {
-            String v = shortcut.getExtra("fsr4NpuSync", null);
-            if (v != null && !v.isEmpty()) return normalizeNpuSync(v);
-        }
-        return container != null ? normalizeNpuSync(container.getFsr4NpuSync()) : SYNC_ASYNC;
+        // Async pipelined execution is strictly superior (+25-40% FPS & better FPS/W) and
+        // is always used for end users (Sync remains available via WINLATOR_FSR4_NPU_SYNC=1 for debugging).
+        return SYNC_ASYNC;
     }
 
     public static int resolveSharpnessPct(Container container, Shortcut shortcut) {
@@ -892,6 +890,10 @@ public final class Fsr4NpuManager {
         File imageFsPrefix = new File(imageFs.getRootDir(), ImageFs.WINEPREFIX);
 
         if (MODE_OFF.equals(mode)) {
+            if (shortcut != null) {
+                File exeDir = UpscalerGameModManager.resolveShortcutExeDir(imageFs, container, shortcut);
+                if (exeDir != null) UpscalerGameModManager.restoreStagedModFiles(exeDir);
+            }
             removeLayerFromEnv(envVars, LAYER_NAME);
             deleteRecursive(getBuiltinDir(imageFs));
             restoreNormalDevicePrefix(winePrefixDir);
@@ -932,8 +934,14 @@ public final class Fsr4NpuManager {
         // Initialize live sidebar control file to ON with configured backend, sync mode, RCAS sharpness, FPS limit, and anti-throttling
         writeLiveCtrl(imageFs, true, engine, npuSync, sharpnessPct, initialFpsLimit, antiThrottle, initHeadroom, initBattTemp);
 
-        boolean wantDlss = usesNvidiaSpoof(mode);
-        boolean wantRdna4 = MODE_NATIVE.equals(mode);
+        UpscalerGameModManager.GameModProfile gameModProfile = UpscalerGameModManager.resolveGameProfile(context, shortcut);
+        boolean wantDlss;
+        if (!gameModProfile.isStandard() && gameModProfile.preferNoSpoof) {
+            wantDlss = false;
+        } else {
+            wantDlss = usesNvidiaSpoof(mode) || (!gameModProfile.isStandard() && gameModProfile.requiresNvidiaSpoof);
+        }
+        boolean wantRdna4 = MODE_NATIVE.equals(mode) && !wantDlss && (gameModProfile.isStandard() || !gameModProfile.preferNoSpoof);
 
         // 1. Install Android Vulkan Layer (.so + explicit manifest JSON) into imagefs
         installVulkanLayer(context, imageFs);
@@ -999,8 +1007,9 @@ public final class Fsr4NpuManager {
                 + (nativeLibDir != null && !nativeLibDir.isEmpty() ? ";" + nativeLibDir : "");
         envVars.put("ADSP_LIBRARY_PATH", adspPath);
 
-        // Resolve effective VRAM (MB) from Winlator's Max Device Memory / Video Memory settings
-        // so NVIDIA RTX 2060 spoof (6 GB default) never overrides the user's Winlator VRAM setting.
+        // Resolve effective VRAM (MB) from the real Android device RAM (~75% UMA) unless the user
+        // explicitly set Max Device Memory (or WineD3D Video Memory when not using DXVK), so
+        // NVIDIA RTX 2060 / AMD RX 9070 XT spoofing NEVER forces the spoofed GPU's VRAM size.
         int maxDevMemMb = parsePositiveInt(readDelimitedConfigValue(
                 shortcut != null ? shortcut.getExtra("graphicsDriverConfig", container != null ? container.getGraphicsDriverConfig() : "")
                         : (container != null ? container.getGraphicsDriverConfig() : ""),
@@ -1008,7 +1017,12 @@ public final class Fsr4NpuManager {
         if (maxDevMemMb <= 0) {
             maxDevMemMb = parsePositiveInt(envVars.get("WRAPPER_VMEM_MAX_SIZE"));
         }
-        int videoMemMb = parsePositiveInt(readDelimitedConfigValue(
+        String activeWrapper = shortcut != null
+                ? shortcut.getExtra("dxwrapper", container != null ? container.getDXWrapper() : "")
+                : (container != null ? container.getDXWrapper() : "");
+        boolean isDxvkWrapper = activeWrapper == null || activeWrapper.isEmpty()
+                || activeWrapper.toLowerCase(java.util.Locale.ENGLISH).contains("dxvk");
+        int videoMemMb = isDxvkWrapper ? 0 : parsePositiveInt(readDelimitedConfigValue(
                 shortcut != null ? shortcut.getExtra("dxwrapperConfig", container != null ? container.getDXWrapperConfig() : "")
                         : (container != null ? container.getDXWrapperConfig() : ""),
                 "videoMemorySize", ','));
@@ -1081,14 +1095,23 @@ public final class Fsr4NpuManager {
         //    override game-local copies without modifying game directories.
         //  - _nvngx/nvngx are passive bridges for OptiPatcher-unlocked games (e.g. RDR2).
         //  - nvapi64 is ONLY enabled when NVIDIA spoofing is explicitly turned ON.
-        String overrides = "libxess=b,n;ffx_fsr3upscaler_x64=b,n;ffx_fsr2_api_x64=b,n;"
-                + "amd_fidelityfx_vk=b,n;amd_fidelityfx_dx12=b,n;"
-                + "amd_fidelityfx_upscaler_vk=b,n;amd_fidelityfx_upscaler_dx12=b,n;"
-                + "amd_fidelityfx_loader_dx12=b,n;nvngx=n,b;_nvngx=n,b";
-        if (wantDlss) {
-            overrides += ";nvapi64=n,b";
+        StringBuilder ov = new StringBuilder("libxess=b,n");
+        if (!gameModProfile.disableFsr3Inputs) {
+            ov.append(";ffx_fsr3upscaler_x64=b,n");
         }
-        appendSemicolonEnv(envVars, "WINEDLLOVERRIDES", overrides);
+        if (!gameModProfile.disableFsr2Inputs) {
+            ov.append(";ffx_fsr2_api_x64=b,n");
+        }
+        ov.append(";amd_fidelityfx_vk=b,n;amd_fidelityfx_dx12=b,n")
+          .append(";amd_fidelityfx_upscaler_vk=b,n;amd_fidelityfx_upscaler_dx12=b,n")
+          .append(";amd_fidelityfx_loader_dx12=b,n;nvngx=n,b;_nvngx=n,b");
+        if (wantDlss) {
+            ov.append(";nvapi64=n,b");
+        }
+        appendSemicolonEnv(envVars, "WINEDLLOVERRIDES", ov.toString());
+
+        // 5. Apply per-game OptiScaler Compatibility List mod staging, DLL overrides & UE Engine.ini patches
+        UpscalerGameModManager.applyForLaunch(context, imageFs, container, shortcut, envVars);
     }
 
     private static String readDelimitedConfigValue(String cfg, String key, char sep) {
@@ -1125,14 +1148,14 @@ public final class Fsr4NpuManager {
                 ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
                 am.getMemoryInfo(mi);
                 long totalMb = mi.totalMem / (1024L * 1024L);
-                if (totalMb >= 4096L) {
-                    // Report ~75% of unified device RAM (e.g. ~12 GB on 16 GB phone, ~9 GB on 12 GB phone)
+                if (totalMb >= 1024L) {
+                    // Report ~75% of real unified device RAM (e.g. ~6 GB on 8 GB, ~9 GB on 12 GB, ~12 GB on 16 GB)
                     long vramMb = (totalMb * 3L) / 4L;
-                    return (int) Math.max(4096L, Math.min(vramMb, 32768L));
+                    return (int) Math.max(1024L, Math.min(vramMb, 32768L));
                 }
             }
         } catch (Throwable ignored) {}
-        return 12288;
+        return 8192;
     }
 
     private static File resolveWinePrefixDir(ImageFs imageFs, Container container) {

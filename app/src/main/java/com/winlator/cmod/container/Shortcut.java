@@ -477,10 +477,28 @@ public class Shortcut {
     public void setFsr4NpuEngine(String engine) {
         putExtra("fsr4NpuEngine", com.winlator.cmod.core.Fsr4NpuManager.normalizeEngine(engine));
     }
+    public String getFsr4GameProfile() {
+        return com.winlator.cmod.core.UpscalerGameModManager.resolveGameProfileId(this);
+    }
+    public void setFsr4GameProfile(String profileId) {
+        putExtra(com.winlator.cmod.core.UpscalerGameModManager.EXTRA_KEY_GAME_PROFILE,
+                com.winlator.cmod.core.UpscalerGameModManager.normalizeProfileId(profileId));
+    }
 
     public boolean getRendererSwapRB() {
         String v = getExtra("rendererSwapRB", null);
         return v != null ? v.equals("1") : container.getRendererSwapRB();
     }
     public void setRendererSwapRB(boolean v) { putExtra("rendererSwapRB", v ? "1" : "0"); }
+
+    public String getRootThermalMode() {
+        String v = getExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_MODE, null);
+        return v != null && !v.isEmpty()
+                ? com.winlator.cmod.core.RootThermalManager.normalizeMode(v, true)
+                : com.winlator.cmod.core.RootThermalManager.MODE_INHERIT;
+    }
+    public void setRootThermalMode(String mode) {
+        putExtra(com.winlator.cmod.core.RootThermalManager.EXTRA_MODE,
+                com.winlator.cmod.core.RootThermalManager.normalizeMode(mode, true));
+    }
 }

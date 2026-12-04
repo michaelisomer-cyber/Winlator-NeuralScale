@@ -40,6 +40,7 @@ add_library(winlator SHARED
         xr/math.c
         xr/renderer.c
         winlator/drawable.c
+        winlator/fakeinput_jni.c
         winlator/gpu_image.c
         winlator/process_helper.c
         winlator/sysvshared_memory.c
@@ -77,15 +78,42 @@ target_link_libraries(winlator
         vulkan
 )
 
-# Add Fake Input library for controller emulation (loaded via LD_PRELOAD)
+# Add Fake Input library for controller emulation (loaded via LD_PRELOAD, DroidDeck mmap-ring architecture)
 add_library(fakeinput SHARED
         winlator/fakeinput.cpp
 )
 
-target_compile_options(fakeinput PRIVATE -Wall -Wextra -fvisibility=hidden)
+target_compile_features(fakeinput PRIVATE cxx_std_17)
+target_compile_options(fakeinput PRIVATE -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -fvisibility=hidden)
 
 target_link_libraries(fakeinput
         log
+        dl
+)
+
+# Safe Tier-1 root launch helper (private mount namespace FUSE bypass + RLIMIT_NOFILE + UID drop).
+# Built as an executable ELF named librootlaunch.so in the library output dir so Android packages
+# and extracts it into nativeLibraryDir with 0755 permissions.
+add_executable(librootlaunch.so
+        winlator/rootlaunch.c
+)
+set_target_properties(librootlaunch.so PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}"
+)
+target_compile_options(librootlaunch.so PRIVATE -Wall -Wextra -fPIE)
+target_link_options(librootlaunch.so PRIVATE -pie)
+target_link_libraries(librootlaunch.so
+        log
+)
+
+# DroidDeck libudev synthetic gamepad enumerator for Wine/Proton winebus.so & SDL2 (loaded via LD_PRELOAD)
+add_library(inputudev SHARED
+        winlator/inputudev.c
+)
+
+target_compile_options(inputudev PRIVATE -Wall -Wextra -Wno-unused-function -Wno-unused-parameter)
+
+target_link_libraries(inputudev
         dl
 )
 

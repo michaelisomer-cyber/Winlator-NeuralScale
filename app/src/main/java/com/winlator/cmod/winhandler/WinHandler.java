@@ -68,9 +68,14 @@ public class WinHandler {
 
     private static final int MAX_CONTROLLERS = 4;
     private static final int OSC_DEVICE_ID = -1;
+    private final Object slotLock = new Object();
     private FakeInputWriter[] writers = new FakeInputWriter[MAX_CONTROLLERS];
     private Map<Integer, Integer> deviceToSlot = new HashMap<>();
     private Set<Integer> usedSlots = new HashSet<>();
+    private final int[] physicalSlotOwner = { -1, -1, -1, -1 };
+    private final GamepadState oscState = new GamepadState();
+    private boolean oscActive = false;
+    private final GamepadState combinedSlot0 = new GamepadState();
     private String fakeInputBasePath;
     private LocalServerSocket vibrationServer;
     private volatile boolean vibrationRunning = false;
@@ -90,15 +95,19 @@ public class WinHandler {
         this.inputDeviceListener = new InputManager.InputDeviceListener() {
             @Override
             public void onInputDeviceAdded(int deviceId) {
+                ExternalController.clearCachedLayout(deviceId);
+                syncConnectedControllers();
             }
 
             @Override
             public void onInputDeviceRemoved(int deviceId) {
+                ExternalController.clearCachedLayout(deviceId);
                 releaseSlot(deviceId);
             }
 
             @Override
             public void onInputDeviceChanged(int deviceId) {
+                ExternalController.clearCachedLayout(deviceId);
             }
         };
         inputManager.registerInputDeviceListener(inputDeviceListener, null);
@@ -572,64 +581,118 @@ public void setVibrationEnabledForSlot(int slot, boolean enabled) {
         });
     }
 
-    public void sendGamepadState() {
-        final ControlsProfile profile = activity.getInputControlsView().getProfile();
-        if (profile == null) {
-            releaseSlot(OSC_DEVICE_ID);
-            return;
-        }
-
-        final GamepadState gamepadState = profile.getGamepadState();
-        final boolean useVirtualGamepad = profile.isVirtualGamepad()
-                && activity.getInputControlsView().isShowTouchscreenControls();
-
-        if (useVirtualGamepad) {
-            int slot = assignSlot(OSC_DEVICE_ID);
-            if (slot >= 0 && writers[slot] != null) {
-                writers[slot].writeGamepadState(gamepadState);
+    private GamepadState activePhysicalStateFor(int deviceId) {
+        ExternalController controller = controllers.get(deviceId);
+        if (controller == null) return null;
+        ControlsProfile profile = activity.getInputControlsView() != null
+                ? activity.getInputControlsView().getProfile() : null;
+        if (profile != null) {
+            ExternalController profileController = profile.getController(deviceId);
+            if (profileController != null && profileController.getControllerBindingCount() > 0) {
+                return controller.remappedState;
             }
-        } else {
-            releaseSlot(OSC_DEVICE_ID);
         }
+        return controller.state;
+    }
 
+    private void publishSlot0Locked() {
+        if (fakeInputBasePath == null) return;
+        if (writers[0] == null) {
+            writers[0] = new FakeInputWriter(fakeInputBasePath, 0);
+            writers[0].open();
+        }
+        combinedSlot0.clear();
+        int physId = physicalSlotOwner[0];
+        if (physId >= 0) {
+            GamepadState physState = activePhysicalStateFor(physId);
+            if (physState != null) combinedSlot0.copy(physState);
+        }
+        if (oscActive) {
+            combinedSlot0.merge(oscState);
+        }
+        writers[0].writeGamepadState(combinedSlot0);
+    }
+
+    public void syncConnectedControllers() {
+        synchronized (slotLock) {
+            if (fakeInputBasePath == null) return;
+            for (int devId : android.view.InputDevice.getDeviceIds()) {
+                android.view.InputDevice dev = android.view.InputDevice.getDevice(devId);
+                if (!ExternalController.isGameController(dev)) continue;
+                ExternalController ctrl = getController(devId);
+                if (ctrl != null) {
+                    int slot = assignPhysicalSlotLocked(devId);
+                    if (slot == 0) {
+                        publishSlot0Locked();
+                    } else if (slot > 0 && writers[slot] != null) {
+                        writers[slot].writeGamepadState(ctrl.state);
+                    }
+                }
+            }
+        }
+    }
+
+    public void sendGamepadState() {
+        synchronized (slotLock) {
+            if (activity.getInputControlsView() == null) return;
+            final ControlsProfile profile = activity.getInputControlsView().getProfile();
+            final boolean useVirtualGamepad = profile != null
+                    && profile.isVirtualGamepad()
+                    && activity.getInputControlsView().isShowTouchscreenControls();
+
+            if (useVirtualGamepad) {
+                oscActive = true;
+                oscState.copy(profile.getGamepadState());
+                deviceToSlot.put(OSC_DEVICE_ID, 0);
+            } else {
+                oscActive = false;
+                oscState.clear();
+                deviceToSlot.remove(OSC_DEVICE_ID);
+            }
+            // Never destroy/unlink slot 0 when virtual controls are toggled off;
+            // keep event0 alive and publish merged physical+OSC state!
+            publishSlot0Locked();
+        }
     }
 
     public void sendGamepadState(ExternalController controller) {
-        if (controller == null)
-            return;
+        if (controller == null) return;
+        synchronized (slotLock) {
+            int deviceId = controller.getDeviceId();
+            if (deviceId < 0) return;
+            controllers.put(deviceId, controller);
+            int slot = assignPhysicalSlotLocked(deviceId);
+            if (slot < 0) return;
 
-        ControlsProfile profile = activity.getInputControlsView().getProfile();
-        if (profile != null) {
-            ExternalController profileController = profile.getController(controller.getDeviceId());
-            if (profileController != null && profileController.getControllerBindingCount() > 0) {
-                int slot = assignSlot(controller.getDeviceId());
-                if (slot >= 0 && writers[slot] != null) {
-                    writers[slot].writeGamepadState(controller.remappedState);
-                }
-                return;
+            if (slot == 0) {
+                publishSlot0Locked();
+            } else if (writers[slot] != null) {
+                GamepadState stateToSend = activePhysicalStateFor(deviceId);
+                writers[slot].writeGamepadState(stateToSend != null ? stateToSend : controller.state);
             }
-        }
-
-        int slot = assignSlot(controller.getDeviceId());
-        if (slot >= 0 && writers[slot] != null) {
-            writers[slot].writeGamepadState(controller.state);
         }
     }
 
-    private int assignSlot(int deviceId) {
-        Integer existing = deviceToSlot.get(deviceId);
-        if (existing != null)
-            return existing;
-
+    private int assignPhysicalSlotLocked(int deviceId) {
+        for (int i = 0; i < MAX_CONTROLLERS; i++) {
+            if (physicalSlotOwner[i] == deviceId) return i;
+        }
+        // Reclaim any disconnected physical controller slots first
+        for (int i = 0; i < MAX_CONTROLLERS; i++) {
+            if (physicalSlotOwner[i] >= 0 && android.view.InputDevice.getDevice(physicalSlotOwner[i]) == null) {
+                releaseSlotLocked(physicalSlotOwner[i]);
+            }
+        }
         for (int slot = 0; slot < MAX_CONTROLLERS; slot++) {
-            if (!usedSlots.contains(slot)) {
+            if (physicalSlotOwner[slot] < 0) {
+                physicalSlotOwner[slot] = deviceId;
                 usedSlots.add(slot);
                 deviceToSlot.put(deviceId, slot);
                 if (fakeInputBasePath != null && writers[slot] == null) {
                     writers[slot] = new FakeInputWriter(fakeInputBasePath, slot);
                     writers[slot].open();
-                    Log.d("WinHandler", "Assigned device " + deviceId + " to slot " + slot);
                 }
+                Log.i("WinHandler", "Assigned physical controller " + deviceId + " to slot " + slot);
                 return slot;
             }
         }
@@ -638,16 +701,37 @@ public void setVibrationEnabledForSlot(int slot, boolean enabled) {
     }
 
     private void releaseSlot(int deviceId) {
+        synchronized (slotLock) {
+            releaseSlotLocked(deviceId);
+        }
+    }
+
+    private void releaseSlotLocked(int deviceId) {
+        if (deviceId == OSC_DEVICE_ID) {
+            oscActive = false;
+            oscState.clear();
+            deviceToSlot.remove(OSC_DEVICE_ID);
+            publishSlot0Locked();
+            return;
+        }
         Integer slot = deviceToSlot.remove(deviceId);
+        controllers.remove(deviceId);
         if (slot != null) {
-            if (fallbackSlot == slot) fallbackSlot = -1;
-            if (writers[slot] != null) {
-                writers[slot].destroy();
-                writers[slot] = null;
+            if (slot >= 0 && slot < MAX_CONTROLLERS && physicalSlotOwner[slot] == deviceId) {
+                physicalSlotOwner[slot] = -1;
             }
-            usedSlots.remove(slot);
-            controllers.remove(deviceId);
-            Log.d("WinHandler", "Device " + deviceId + " disconnected (or OSC disabled). Slot released: " + slot);
+            if (fallbackSlot == slot) fallbackSlot = -1;
+            if (slot == 0) {
+                // Keep slot 0 alive for OSC or reconnecting Player 1 controller
+                publishSlot0Locked();
+            } else {
+                if (writers[slot] != null) {
+                    writers[slot].destroy();
+                    writers[slot] = null;
+                }
+                usedSlots.remove(slot);
+            }
+            Log.d("WinHandler", "Device " + deviceId + " disconnected. Slot released: " + slot);
         }
     }
 
@@ -659,26 +743,44 @@ public void setVibrationEnabledForSlot(int slot, boolean enabled) {
 
     public void setFakeInputPath(String fakeInputPath) {
         if (fakeInputPath != null && !fakeInputPath.isEmpty()) {
-            this.fakeInputBasePath = fakeInputPath;
-            Log.d("WinHandler", "FakeInputWriter base path set: " + fakeInputPath);
+            synchronized (slotLock) {
+                this.fakeInputBasePath = fakeInputPath;
+                java.io.File dir = new java.io.File(fakeInputPath);
+                FakeInputWriter.prepareRingSlots(dir, MAX_CONTROLLERS);
+                if (writers[0] == null) {
+                    writers[0] = new FakeInputWriter(fakeInputPath, 0);
+                }
+                writers[0].open();
+                usedSlots.add(0);
+                Log.d("WinHandler", "FakeInputWriter ring base path set: " + fakeInputPath);
+            }
+            syncConnectedControllers();
             startVibrationListener();
         }
     }
 
     public void closeFakeInputWriter() {
         if (inputManager != null && inputDeviceListener != null) {
-            inputManager.unregisterInputDeviceListener(inputDeviceListener);
+            try {
+                inputManager.unregisterInputDeviceListener(inputDeviceListener);
+            } catch (Throwable ignored) {}
         }
-        for (int i = 0; i < MAX_CONTROLLERS; i++) {
-            if (writers[i] != null) {
-                writers[i].destroy();
-                writers[i] = null;
+        synchronized (slotLock) {
+            for (int i = 0; i < MAX_CONTROLLERS; i++) {
+                if (writers[i] != null) {
+                    writers[i].destroy();
+                    writers[i] = null;
+                }
+                physicalSlotOwner[i] = -1;
             }
+            deviceToSlot.clear();
+            usedSlots.clear();
+            controllers.clear();
+            oscActive = false;
+            oscState.clear();
+            fallbackSlot = -1;
+            FakeInputWriter.releaseAllRingSlots();
         }
-        deviceToSlot.clear();
-        usedSlots.clear();
-        controllers.clear();
-        fallbackSlot = -1;
 
         vibrationRunning = false;
         if (vibrationServer != null) {
@@ -691,46 +793,42 @@ public void setVibrationEnabledForSlot(int slot, boolean enabled) {
     }
 
     private ExternalController getController(int deviceId) {
-        if (controllers.containsKey(deviceId)) {
-            return controllers.get(deviceId);
+        synchronized (slotLock) {
+            ExternalController existing = controllers.get(deviceId);
+            if (existing != null) {
+                return existing;
+            }
+            ExternalController controller = ExternalController.getController(deviceId);
+            if (controller != null) {
+                controllers.put(deviceId, controller);
+            }
+            return controller;
         }
-        ExternalController controller = ExternalController.getController(deviceId);
-        if (controller != null) {
-            controllers.put(deviceId, controller);
-        }
-        return controller;
     }
 
     public boolean onGenericMotionEvent(MotionEvent event) {
-        boolean handled = false;
+        if (!ExternalController.isJoystickDevice(event)) return false;
         ExternalController controller = getController(event.getDeviceId());
-
-        if (controller != null) {
-            handled = controller.updateStateFromMotionEvent(event);
-            if (handled)
-                sendGamepadState(controller);
+        if (controller != null && controller.updateStateFromMotionEvent(event)) {
+            sendGamepadState(controller);
+            return true;
         }
-        return handled;
+        return false;
     }
 
     public boolean onKeyEvent(KeyEvent event) {
         if (!ExternalController.isControllerKeyEvent(event)) return false;
-        boolean handled = false;
         ExternalController controller = getController(event.getDeviceId());
-
         if (controller != null && event.getRepeatCount() == 0) {
             int action = event.getAction();
-
-            if (action == KeyEvent.ACTION_DOWN) {
-                handled = controller.updateStateFromKeyEvent(event);
-            } else if (action == KeyEvent.ACTION_UP) {
-                handled = controller.updateStateFromKeyEvent(event);
+            if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
+                if (controller.updateStateFromKeyEvent(event)) {
+                    sendGamepadState(controller);
+                    return true;
+                }
             }
-
-            if (handled)
-                sendGamepadState(controller);
         }
-        return handled;
+        return false;
     }
 
     public byte getInputType() {

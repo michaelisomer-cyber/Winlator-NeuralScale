@@ -61,6 +61,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private final ContentProfile wineProfile;
     private Container container;
     private final Shortcut shortcut;
+    private com.winlator.cmod.core.RootPerfManager.LaunchHandle rootLaunchHandle;
 
     public void setWineInfo(WineInfo wineInfo) {
         this.wineInfo = wineInfo;
@@ -266,6 +267,14 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     @Override
     public void stop() {
         synchronized (lock) {
+            if (rootLaunchHandle != null) {
+                int guestPid = rootLaunchHandle.readGuestPid();
+                if (guestPid > 0 && guestPid != pid) {
+                    Process.killProcess(guestPid);
+                }
+                rootLaunchHandle.cleanup();
+                rootLaunchHandle = null;
+            }
             if (pid != -1) {
                 Process.killProcess(pid);
                 pid = -1;
@@ -439,6 +448,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         try {
             if (fakeinputSrc.exists()) {
                 FileUtils.copy(fakeinputSrc, fakeinputDest);
+                FileUtils.chmod(fakeinputDest, 0755);
                 Log.d("GuestLauncher", "Copied libfakeinput.so to imagefs");
             } else {
                 Log.e("GuestLauncher", "libfakeinput.so NOT FOUND in APK: " + fakeinputSrc.getAbsolutePath());
@@ -452,6 +462,23 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         if (fakeinputDest.exists()) {
             if (!ld_preload.isEmpty()) ld_preload += ":";
             ld_preload += fakeinputDest.getAbsolutePath();
+        }
+
+        // Copy & preload DroidDeck's synthetic libudev enumerator (libinputudev.so) so Proton/Wine
+        // winebus.so and SDL2 discover /dev/input/event0..3 via udev without needing /run/udev on Android.
+        File inputudevDest = new File(imageFs.getLibDir(), "libinputudev.so");
+        File inputudevSrc = new File(nativeLibDir, "libinputudev.so");
+        try {
+            if (inputudevSrc.exists()) {
+                FileUtils.copy(inputudevSrc, inputudevDest);
+                FileUtils.chmod(inputudevDest, 0755);
+            }
+        } catch (Exception e) {
+            Log.e("GuestLauncher", "Failed to copy libinputudev.so: " + e.getMessage());
+        }
+        if (inputudevDest.exists()) {
+            if (!ld_preload.isEmpty()) ld_preload += ":";
+            ld_preload += inputudevDest.getAbsolutePath();
         }
 
         File[] jpegCandidates = new File[] {
@@ -476,8 +503,28 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
                 try { event0.createNewFile(); } catch (Exception e) {}
         }
 
+        // Prepare DroidDeck-style mmap ring slots for libfakeinput.so + udev metadata (slots 0..3)
+        com.winlator.cmod.inputcontrols.FakeInputWriter.prepareRingSlots(devInputDir, 4);
+        String ringEnv = com.winlator.cmod.inputcontrols.FakeInputWriter.getRingEnv(devInputDir);
+
+        File udevDataDir = new File(imageFs.getRootDir(), "dev/udev_data");
+        udevDataDir.mkdirs();
+        for (int i = 0; i < 4; i++) {
+            File udevEntry = new File(udevDataDir, "c13:" + (64 + i));
+            if (!udevEntry.isFile()) {
+                FileUtils.writeString(udevEntry, "E:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\n");
+            }
+        }
+
         execEnvVars.put("FAKE_EVDEV_DIR", devInputDir.getAbsolutePath());
+        execEnvVars.put("FAKE_UDEV_DATA_DIR", udevDataDir.getAbsolutePath());
+        if (ringEnv != null && !ringEnv.isEmpty()) {
+            execEnvVars.put("FAKE_EVDEV_MEMFD_PATHS", ringEnv);
+        }
+        execEnvVars.put("FAKE_EVDEV_IDENTITY", "xbox360");
+        execEnvVars.put("FAKE_EVDEV_STEAM_PAD_AS_X360", "1");
         execEnvVars.put("FAKE_EVDEV_VIBRATION", "1");
+        execEnvVars.put("SDL_JOYSTICK_DEVICE", "/dev/input/event0:/dev/input/event1:/dev/input/event2:/dev/input/event3");
 
         Log.d("GuestLauncher", "Final LD_PRELOAD: " + ld_preload);
         execEnvVars.put("LD_PRELOAD", ld_preload);
@@ -491,7 +538,13 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         }
         
         if (this.envVars != null) {
+            String customPreload = this.envVars.has("LD_PRELOAD") ? this.envVars.get("LD_PRELOAD") : "";
             execEnvVars.putAll(this.envVars);
+            if (customPreload != null && !customPreload.isEmpty()) {
+                execEnvVars.put("LD_PRELOAD", mergePreloadValue(ld_preload, customPreload));
+            } else {
+                execEnvVars.put("LD_PRELOAD", ld_preload);
+            }
         }
 
         // Evaluate on every launch, even when the component DLL cache is unchanged.
@@ -511,6 +564,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
         configureDisplayXEnvironment(execEnvVars, container, shortcut);
         com.winlator.cmod.core.Fsr4NpuManager.prepareAndApply(context, imageFs, container, shortcut, execEnvVars);
+        com.winlator.cmod.core.SafeRuntimeTuning.applyLaunchDefaults(imageFs, execEnvVars);
 
         String emulator = container.getEmulator();
         if (shortcut != null)
@@ -540,14 +594,31 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             FileUtils.chmod(box64File, 0755);
         }
 
-        return ProcessHelper.exec(command, execEnvVars.toStringArray(), rootDir, (status) -> {
+        Callback<Integer> onExit = (status) -> {
             synchronized (lock) {
+                if (rootLaunchHandle != null) {
+                    rootLaunchHandle.cleanup();
+                    rootLaunchHandle = null;
+                }
                 pid = -1;
             }
 
             if (terminationCallback != null)
                 terminationCallback.call(status);
-        });
+        };
+
+        String[] finalEnv = execEnvVars.toStringArray();
+        com.winlator.cmod.core.RootPerfManager.Config rootPerfConfig =
+                com.winlator.cmod.core.RootPerfManager.resolveConfig(container, shortcut);
+        com.winlator.cmod.core.RootPerfManager.LaunchHandle handle =
+                com.winlator.cmod.core.RootPerfManager.tryExecWithRootLaunch(
+                        context, imageFs, rootPerfConfig, bindingPaths, command, finalEnv, rootDir, onExit);
+        if (handle != null) {
+            rootLaunchHandle = handle;
+            return handle.processPid;
+        }
+
+        return ProcessHelper.exec(command, finalEnv, rootDir, onExit);
     }
 
     static void configureDisplayXEnvironment(EnvVars execEnvVars, Container container, Shortcut shortcut) {
@@ -615,13 +686,17 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
     public void suspendProcess() {
         synchronized (lock) {
-            if (pid != -1) ProcessHelper.suspendProcess(pid);
+            int target = rootLaunchHandle != null ? rootLaunchHandle.readGuestPid() : -1;
+            if (target > 0) ProcessHelper.suspendProcess(target);
+            if (pid != -1 && pid != target) ProcessHelper.suspendProcess(pid);
         }
     }
 
     public void resumeProcess() {
         synchronized (lock) {
-            if (pid != -1) ProcessHelper.resumeProcess(pid);
+            int target = rootLaunchHandle != null ? rootLaunchHandle.readGuestPid() : -1;
+            if (target > 0) ProcessHelper.resumeProcess(target);
+            if (pid != -1 && pid != target) ProcessHelper.resumeProcess(pid);
         }
     }
 }

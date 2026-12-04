@@ -27,12 +27,9 @@
 #define F4_LOGW(...) __android_log_print(ANDROID_LOG_WARN, F4_TAG, __VA_ARGS__)
 #define F4_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, F4_TAG, __VA_ARGS__)
 
-// Deprecated/disabled at runtime: FSR 4.1.1 Full (NPU & GPU) suffers from severe
-// moving-object temporal ghosting (double-image afterimages) on DLSS/NGX games due to
-// motion-vector scale/flag mismatches and single-variant prepass shaders lacking a reactive
-// mask. FSR 4.1.2 Lite (NPU & GPU) remains fully active. Full 4.1.1 code & 87-op graph are
-// preserved in the repository for future investigation.
-#define WL_ENABLE_DEPRECATED_FSR411_FULL 0
+// FSR 4.1.1 Full (NPU & GPU) enabled now that descriptor index 11u (prepass/U-Net scratch)
+// is properly bound alongside 62u (postpass), eliminating the zero-input ghosting bug.
+#define WL_ENABLE_DEPRECATED_FSR411_FULL 1
 
 // Smart Automatic mode tuning constants
 #define AUTO_EVAL_WINDOW_NS       30000000000LL /* 30 s active gameplay average before switching */

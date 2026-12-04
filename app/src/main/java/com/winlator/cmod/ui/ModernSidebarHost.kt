@@ -170,10 +170,12 @@ private fun Sidebar(state: ModernSidebarController) {
                             fontWeight = FontWeight.SemiBold)
                         if (panel == R.id.LLSubGraphics) {
                             Fsr4NpuCard(state, revision)
+                            RootThermalCard(state, revision)
                             RuntimeStatusCard(state.activity.sidebarRuntimeStatusRows)
                         }
                         if (panel == R.id.LLSubFPS) {
                             Fsr4NpuCard(state, revision)
+                            RootThermalCard(state, revision)
                         }
                         if (panel == R.id.LLSubScreen) FullscreenModeSelector(state)
                         if (source is ViewGroup)
@@ -393,6 +395,10 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
         listOf(
             com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU to "4.1 Lite NPU",
             com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU to "4.1 Lite GPU"
+        ),
+        listOf(
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU to "4.1 Full NPU",
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU to "4.1 Full GPU"
         )
     )
 
@@ -488,31 +494,6 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-            }
-
-            // Live NPU Sync vs Async selector (shown for NPU backends)
-            if (isNpuBackend) {
-                val isSync = status.npuSync == com.winlator.cmod.core.Fsr4NpuManager.SYNC_SYNC
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = isSync,
-                        onClick = {
-                            state.activity.setFsr4NpuLiveSync(com.winlator.cmod.core.Fsr4NpuManager.SYNC_SYNC)
-                            state.refresh()
-                        },
-                        label = { Text("NPU Sync (Low Lat)", maxLines = 1, fontSize = 10.sp) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = !isSync,
-                        onClick = {
-                            state.activity.setFsr4NpuLiveSync(com.winlator.cmod.core.Fsr4NpuManager.SYNC_ASYNC)
-                            state.refresh()
-                        },
-                        label = { Text("NPU Async (Pipe)", maxLines = 1, fontSize = 10.sp) },
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
 
@@ -709,6 +690,153 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
                             Modifier.weight(1.7f),
                             style = MaterialTheme.typography.bodySmall,
                             color = if (status.npuState == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RootThermalCard(state: ModernSidebarController, revision: Int) {
+    val cfg = remember(revision) { state.activity.rootThermalConfig }
+    val st = remember(revision) { state.activity.rootThermalLiveStatus }
+    if (!cfg.isEnabled && !st.active) return
+
+    val badgeColor = when {
+        !st.active -> MaterialTheme.colorScheme.onSurfaceVariant
+        st.stateLabel.contains("SAFETY") -> MaterialTheme.colorScheme.error
+        st.stateLabel.contains("GUARD") || st.stateLabel.contains("BALANCING") -> MaterialTheme.colorScheme.tertiary
+        else -> Color(0xFF81C995)
+    }
+    val wattsTag = if (st.powerWatts > 0.2f) " \u2022 ${"%.1f".format(st.powerWatts)} W" else ""
+    val badgeText = if (st.active) "${st.stateLabel}$wattsTag" else st.stateLabel
+
+    Surface(
+        shape = WinZShapes.Medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, hairlineColor())
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Root Thermal Balancer",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = badgeColor
+                    )
+                }
+                Switch(
+                    checked = cfg.isEnabled,
+                    onCheckedChange = { on ->
+                        val nextMode = if (on) com.winlator.cmod.core.RootThermalManager.MODE_BALANCED
+                        else com.winlator.cmod.core.RootThermalManager.MODE_OFF
+                        state.activity.setRootThermalLiveControl(nextMode, cfg.bypassCharging)
+                        state.refresh()
+                    }
+                )
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = cfg.mode == com.winlator.cmod.core.RootThermalManager.MODE_BALANCED,
+                    onClick = {
+                        state.activity.setRootThermalLiveControl(com.winlator.cmod.core.RootThermalManager.MODE_BALANCED, cfg.bypassCharging)
+                        state.refresh()
+                    },
+                    label = { Text("Balanced", maxLines = 1, fontSize = 11.sp) },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = cfg.mode == com.winlator.cmod.core.RootThermalManager.MODE_MAX,
+                    onClick = {
+                        state.activity.setRootThermalLiveControl(com.winlator.cmod.core.RootThermalManager.MODE_MAX, cfg.bypassCharging)
+                        state.refresh()
+                    },
+                    label = { Text("Max", maxLines = 1, fontSize = 11.sp) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = cfg.mode == com.winlator.cmod.core.RootThermalManager.MODE_COOL,
+                    onClick = {
+                        state.activity.setRootThermalLiveControl(com.winlator.cmod.core.RootThermalManager.MODE_COOL, cfg.bypassCharging)
+                        state.refresh()
+                    },
+                    label = { Text("Cool", maxLines = 1, fontSize = 11.sp) },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = cfg.bypassCharging,
+                    onClick = {
+                        state.activity.setRootThermalLiveControl(cfg.mode, !cfg.bypassCharging)
+                        state.refresh()
+                    },
+                    label = { Text("Bypass Chg", maxLines = 1, fontSize = 11.sp) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (st.active) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Prime", Modifier.weight(0.75f), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "${st.cpuPrimeTempC}°C (T:${st.effectiveCpuTargetC}°C) \u2022 ${st.primeCapMhz}/${st.primeMaxMhz} MHz (${st.primeLoadPct}%)",
+                        Modifier.weight(1.85f),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("GPU/NPU", Modifier.weight(0.75f), style = MaterialTheme.typography.bodySmall)
+                    val npuTxt = if (st.npuTempC > 0) " \u2022 NPU ${st.npuTempC}°C" else ""
+                    Text(
+                        "${st.gpuTempC}°C \u2022 ${st.gpuCurMhz}/${st.gpuMaxMhz} MHz (${st.gpuBusyPct}%)$npuTxt",
+                        Modifier.weight(1.85f),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Battery", Modifier.weight(0.75f), style = MaterialTheme.typography.bodySmall)
+                    val bypassTxt = if (st.bypassChargingActive) " \u2022 Bypass ON" else ""
+                    val unstuckTxt = if (st.antiStickyReleases > 0) " \u2022 Unstuck ${st.antiStickyReleases}×" else ""
+                    Text(
+                        "${"%.1f".format(st.battTempC)}°C (T:${"%.1f".format(st.effectiveBattTargetC)}°C)$bypassTxt$unstuckTxt",
+                        Modifier.weight(1.85f),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (st.antiStickyReleases > 0 || st.bypassChargingActive) Color(0xFF81C995) else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (st.learnedCpuCliffC > 0) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Cliff", Modifier.weight(0.75f), style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "Auto-learned CPU ${st.learnedCpuCliffC}°C \u2192 Target ${st.effectiveCpuTargetC}°C",
+                            Modifier.weight(1.85f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF81C995)
                         )
                     }
                 }

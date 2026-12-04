@@ -222,7 +222,7 @@ public class InputControlsView extends View {
                 // A moving stick invalidates a small part of the overlay. Avoid
                 // rebuilding the paint and geometry of every other control.
                 if (element.getType() == ControlElement.Type.STICK) {
-                    int thumbOverhang = bounds.width() / 4;
+                    int thumbOverhang = Math.max(bounds.width(), bounds.height()) * 2;
                     if (drawClip.right <= bounds.left - thumbOverhang ||
                         drawClip.left >= bounds.right + thumbOverhang ||
                         drawClip.bottom <= bounds.top - thumbOverhang ||
@@ -662,30 +662,72 @@ public class InputControlsView extends View {
 
                     touchpadView.setPointerButtonLeftEnabled(true);
                     for (ControlElement element : profile.getElements()) {
-                        // Give visible buttons and other controls priority over the large
-                        // invisible dynamic stick area, regardless of profile ordering.
-                        if (element.getType() != ControlElement.Type.DYNAMIC_STICK &&
-                                element.handleTouchDown(pointerId, x, y)) {
-                            handled = true;
-
-                            // Trigger haptic feedback for input controls
-                            if (hapticsEnabled) {
-                                Vibrator vibrator = (Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
-                                if (vibrator != null && vibrator.hasVibrator()) {
-                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                                        vibrator.vibrate(VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE));
-                                    } else {
-                                        vibrator.vibrate(50); // Legacy method for older Android versions
-                                    }
-
-                                }
-
-                            }
-                        }
                         if (element.getBindingAt(0) == Binding.MOUSE_LEFT_BUTTON) {
                             touchpadView.setPointerButtonLeftEnabled(false);
                         }
                     }
+
+                    // 1. Direct hit on buttons, D-pad, range buttons, and trackpads (highest priority)
+                    for (ControlElement element : profile.getElements()) {
+                        ControlElement.Type t = element.getType();
+                        if (t != ControlElement.Type.STICK && t != ControlElement.Type.DYNAMIC_STICK &&
+                                element.handleTouchDown(pointerId, x, y)) {
+                            handled = true;
+                            triggerTouchHaptic(hapticsEnabled);
+                            break;
+                        }
+                    }
+
+                    // 2. DroidDeck-style 25% hit slack on nearby buttons / D-pad (picks closest center)
+                    if (!handled) {
+                        ControlElement bestButton = null;
+                        float bestDist = Float.MAX_VALUE;
+                        for (ControlElement element : profile.getElements()) {
+                            ControlElement.Type t = element.getType();
+                            if (t == ControlElement.Type.BUTTON || t == ControlElement.Type.D_PAD) {
+                                float d = element.distanceIfWithinSlack(x, y, 0.25f);
+                                if (d >= 0f && d < bestDist) {
+                                    bestDist = d;
+                                    bestButton = element;
+                                }
+                            }
+                        }
+                        if (bestButton != null && bestButton.handleTouchDownForced(pointerId, x, y)) {
+                            handled = true;
+                            triggerTouchHaptic(hapticsEnabled);
+                        }
+                    }
+
+                    // 3. DroidDeck-style floating-anchor STICK capture (anchors stick center wherever thumb lands!)
+                    if (!handled) {
+                        boolean nearButton = false;
+                        for (ControlElement element : profile.getElements()) {
+                            if (element.getType() == ControlElement.Type.BUTTON &&
+                                    element.distanceIfWithinSlack(x, y, 0.32f) >= 0f) {
+                                nearButton = true;
+                                break;
+                            }
+                        }
+                        if (!nearButton) {
+                            ControlElement bestStick = null;
+                            float bestStickDist = Float.MAX_VALUE;
+                            for (ControlElement element : profile.getElements()) {
+                                if (element.getType() == ControlElement.Type.STICK) {
+                                    float d = element.floatingStickCaptureDistance(x, y);
+                                    if (d >= 0f && d < bestStickDist) {
+                                        bestStickDist = d;
+                                        bestStick = element;
+                                    }
+                                }
+                            }
+                            if (bestStick != null && bestStick.handleTouchDownForced(pointerId, x, y)) {
+                                handled = true;
+                                if (hapticsEnabled) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                            }
+                        }
+                    }
+
+                    // 4. Explicit DYNAMIC_STICK regions
                     if (!handled) {
                         for (ControlElement element : profile.getElements()) {
                             if (element.getType() == ControlElement.Type.DYNAMIC_STICK &&
@@ -778,6 +820,15 @@ public class InputControlsView extends View {
         if (timeoutHandler == null || hideControlsRunnable == null) return;
         timeoutHandler.removeCallbacks(hideControlsRunnable);
         timeoutHandler.postDelayed(hideControlsRunnable, 5000);
+    }
+
+    private void triggerTouchHaptic(boolean hapticsEnabled) {
+        if (!hapticsEnabled) return;
+        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+    }
+
+    public boolean hasCustomControllerMapping(int deviceId) {
+        return !editMode && profile != null && profile.hasCustomControllerBindings(deviceId);
     }
 
     public boolean onKeyEvent(KeyEvent event) {
