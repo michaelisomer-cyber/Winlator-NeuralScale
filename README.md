@@ -12,6 +12,26 @@
 
 ---
 
+## Why Use Root? (Measured Performance & Anti-Throttling Gains)
+
+Winlator NeuralScale works great **without root** (all Low-Power Async FSR 4.1 Full & Lite NPU optimizations, ADPF game hints, and runtime helpers are 100% root-free). However, if your phone is rooted (Magisk, KernelSU / KernelSU Next, APatch, or temporary root), enabling Root on first launch unlocks **massive, hardware-measured gains**:
+
+| Metric (Measured on Snapdragon 8 Elite Gen 5, `1600×900`) | Stock Android (No Root) | **With Root Enabled (RAM-Only)** | Real Gain |
+| :--- | :---: | :---: | :--- |
+| **Native FPS (Upscaler Off)** | `40.4 FPS` @ `8.1–9.2 W` *(GPU asleep at `655 MHz`)* | **`51.3–52.4 FPS`** @ **`8.7–8.8 W`** *(GPU `1000 MHz`, `59°C`)* | **+25–30% FPS & +37% FPS/W** |
+| **Sustained Thermal Stability** | Sudden OEM hard-throttle drops (`45 → 20 FPS` slams) | **Smooth flat plateaus** (`0` OEM hard-throttle trips) | **Zero stutter / zero cliff drops** |
+| **Plugged-In Battery Temp** | Heats rapidly (`40–44°C` battery while charging) | **Auto Bypass Charging** (`27–32°C` battery while plugged in) | **Cooler & healthier battery** |
+| **Device Safety (Locked Bootloader)** | — | **100% RAM-only** (`/sys` & `/proc`), auto-restores on exit | **Zero brick risk (resets on reboot)** |
+
+### Why Root Makes Such a Huge Difference on Modern Phones
+1. **Wakes Up "Sleepy" Snapdragon GPUs (+25–30% FPS in Every Game):** Modern Qualcomm Adreno GPUs (`dcvs_mode=0x1`) misread choppy FEX/Wine/DXVK draw calls as light workloads and park at **`~600–680 MHz`** (leaving ~45% of your GPU unused even at `52°C`!). Our **Closed-Loop GPU Demand Floor** gently steps `min_clock_mhz` up only during active 3D gameplay (and re-asserts against OEM GameOpt resets), then drops right back to `160 MHz` in menus, loading screens, or heat.
+2. **Stops Harsh OEM Thermal Throttling Before It Hits:** Instead of letting your phone overheat and violently slash clocks, our **Equilibrium-Damped PD Thermal Balancer** watches live CPU, GPU, and battery temperature slopes (`T + dT/dt`), trims clocks smoothly by 1 step before the cliff, auto-learns your specific phone's thermal limits, adapts automatically when you attach a phone cooler, and clears sticky OEM slowdowns once cooled.
+3. **Smoother Frame Pacing (WALT CPU Assist):** Fixes conservative OEM scheduler settings (`hispeed_load = 90` on unwhitelisted apps like Winlator) so draw-call bursts feed the GPU smoothly.
+4. **Automatic Bypass Charging:** Powers the phone directly from your charger while gaming (on supported devices like OnePlus/Oppo/Xiaomi/etc.), eliminating charging heat completely.
+5. **100% Safe & Automatic:** Never touches `/system`, `/vendor`, `/boot`, `/persist`, or hardware thermal shutdown trips. On rooted devices, **Smart Balanced** Anti-Throttling is enabled automatically after you accept the first-launch Root setup dialog.
+
+---
+
 ## What This Fork Adds
 
 ### 1. Live-Switchable NeuralScale Upscaler Suite (In-Game Sidebar)
@@ -20,7 +40,6 @@ Route game **DLSS / NVNGX**, **AMD FSR 4 (FidelityFX API 2.0)**, **FSR 3 / FSR 2
 | Mode | Execution Target | What It Runs |
 | :--- | :--- | :--- |
 | **Off** | Passthrough | Clean bilinear bypass (zero upscaler overhead) |
-| **Automatic (Smart)** | Hardware + Adaptive + Anti-Throttling | Detects Hexagon NPU support (Snapdragon 8 Elite / 8 Elite Gen 5 vs GPU-only chips). Runs pipelined Async NPU for maximum FPS and efficiency, adapting automatically across **FSR 4.1 → FSR 3.1 → SGSR 2** with loop-proof blacklisting |
 | **FSR 4.1.1 Full (NPU)** *(Recommended on HTP v79/v81)* | **Hexagon HTP NPU (Async)** + GPU pre/post | Full 12-block AMD FSR 4.1.1 INT8 U-Net compiled on-device via Qualcomm QNN into **8 MB VTCM** with zero-copy `AHardwareBuffer` sharing, fixed descriptor bindings (`11u` + `62u`, zero ghosting), low-power `async_eco` (`~5.0 ms` HTP / `~3.8 ms` GPU), and Ultra Performance (`3×`) support. On HTP v81, runs virtually as fast as Lite NPU Async while delivering full FSR 4.1 image quality! |
 | **FSR 4.1.1 Full (GPU)** | Adreno GPU DP4a | Full 28-pass AMD FSR 4.1.1 INT8 pipeline running on GPU DP4a shaders with Tier 1.1 direct output write and Tier 1.2 SPD skip |
 | **FSR 4.1.2 Lite (NPU)** | **Hexagon HTP NPU (Async)** + GPU pre/post | Genuine AMD FidelityFX 2.4.0 FSR 4.1.2 Lite INT8 model compiled on-device via QNN with zero-copy `AHardwareBuffer` scratch, native signed `SFIXED_POINT_8` graph, Ultra Performance (`426×240` min) support, and `async_eco` low-power scheduling (+25% faster & better FPS/W than Lite GPU!) |
@@ -34,13 +53,7 @@ Route game **DLSS / NVNGX**, **AMD FSR 4 (FidelityFX API 2.0)**, **FSR 3 / FSR 2
 - **Zero-Spin / Zero-Poll NPU Worker:** Worker threads are pinned off Prime cores (`sched_setaffinity`) and replace busy-spinning / 50 µs timer storms with adaptive sleep waits.
 - **Cross-Worker Idle Guard (`last_exec_ms`):** Switching live between **FSR 4.1 Full NPU ↔ FSR 4.1 Lite NPU** keeps both at `~4.9–5.0 ms` without dormant worker timers wiping shared HTP voltage corners.
 
-### 3. Universal RAM-Only Anti-Throttling & Adreno GPU Boost (Optional Root, Zero Brick Risk)
-- **First-Launch Root Setup Dialog:** On first launch, choose **Continue with Root (Recommended)** (verifies `uid=0` across Magisk / KernelSU / KernelSU Next / APatch / temp-root, gives clear Superuser setup instructions if not yet granted, and activates **Smart Balanced** Anti-Throttling by default) or **Continue without Root** (zero `su` calls).
-- **Closed-Loop Adreno GPU Demand Floor (`min_clock_mhz` / `min_pwrlevel`):** Fixes Qualcomm Adreno hardware GMU DCVS (`dcvs_mode=0x1`) staying lazily parked at `~655 MHz` during choppy FEX/DXVK emulation — unlocking **+25–30% Native FPS** (`40 → 52 FPS @ ~8.7 W`), re-asserting against OEM GameOpt resets, and dropping immediately back to `160 MHz` in menus, loading screens, or high heat.
-- **Equilibrium-Damped PD Thermal Balancer:** Predictively catches CPU & GPU thermal ramps (`T + dT/dt`) before harsh OEM cliffs fire, self-calibrates each device's true thermal cliff, auto-detects OEM dynamic `scaling_max_freq` quirks and external phone coolers, supports **Auto Bypass Charging** while plugged in, and uses a 15-second equilibrium dwell to eliminate GPU frequency ping-ponging.
-- **100% Locked-Bootloader Safe (Zero Brick Risk):** Strictly writes only to volatile RAM sysfs nodes (`/sys` & `/proc/sys/walt`), never modifies `/system`, `/vendor`, `/boot`, `/persist`, or hardware thermal shutdown trips, restores every original value on game exit, and resets 100% on reboot. Diagnostic disk logging is **OFF by default** so it consumes zero storage for end users.
-
-### 4. Reflex-Style FPS Limiter, Safe Runtime Helpers & VRAM Fixes
+### 3. Reflex-Style FPS Limiter, Safe Runtime Helpers & VRAM Fixes
 - **Pre-Frame Vulkan FPS Limiter:** Enforces max 1 frame in flight and paces *before* input capture and rendering (eliminating Winlator's 3–4 frame swapchain queue latency at 30/40 FPS).
 - **Safe Under-the-Hood Zero-Root Helpers:** `SafeRuntimeTuning` (FEX launcher config & `d3d11.cachedDynamicResources = a`), `WineInfraPinner` (pins `wineserver` & background Wine services off Prime cores without touching game threads), and Android 12+ **ADPF (`PerformanceHintManager`)** hints for non-rooted devices.
 - **RTX 2060 DLSS Spoof + Realistic Device VRAM/RAM Reporting:** Preserves Arxan-safe Vulkan DLSS unlocking (e.g., Red Dead Redemption 2) while reporting realistic unified Android RAM/VRAM cleanly across all devices under DXVK/vkd3d-proton.
@@ -79,10 +92,10 @@ Route game **DLSS / NVNGX**, **AMD FSR 4 (FidelityFX API 2.0)**, **FSR 3 / FSR 2
 1. Download and install the latest APK from this repository's [**Releases**](https://github.com/michaelisomer-cyber/Winlator-NeuralScale/releases) section.
 2. Launch Winlator and wait for the initial container/asset extraction to complete.
 3. On the **Choose Your Performance Mode** popup, tap **Continue with Root (Recommended)** if your phone is rooted (automatically enables **Smart Balanced** Anti-Throttling & GPU Boost), or **Continue without Root** to run with standard Android permissions.
-4. Open your Container or Shortcut settings → **NeuralScale Upscaler** to pick your hook:
+4. Open your Container or Shortcut settings → **NeuralScale Upscaler** to pick your mode and hook:
    - **DLSS + XeSS + FSR (RTX 2060 Spoof)** for DLSS games (e.g., Red Dead Redemption 2, Cyberpunk 2077).
    - **XeSS / FSR 2 / FSR 3 (No GPU Spoof)** for games that already expose FSR/XeSS natively.
-5. Once in-game, swipe open the left Winlator sidebar to live-switch between **Automatic (Smart)**, **FSR 4.1.1 Full NPU**, **FSR 4.1.2 Lite NPU**, **FSR 3.1**, and **Snapdragon GSR 2**, adjust **RCAS sharpness**, toggle **Smart Balanced / Max Performance / Cool & Quiet / Bypass Charging**, and monitor live `GPU ms` / `NPU ms` in the HUD.
+5. Once in-game, swipe open the left Winlator sidebar to live-switch between **FSR 4.1.1 Full NPU**, **FSR 4.1.2 Lite NPU**, **FSR 3.1**, and **Snapdragon GSR 2**, adjust **RCAS sharpness**, toggle **Smart Balanced / Max Performance / Cool & Quiet / Bypass Charging**, and monitor live `GPU ms` / `NPU ms` in the HUD.
 
 ---
 

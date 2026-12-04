@@ -869,14 +869,18 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
         return 1;
     }
 
-    int is_auto = (requested_backend == WL_FSR_BACKEND_AUTO);
+    // Automatic 30s switching mode removed to avoid conflicts with Root Anti-Throttling & manual choices:
+    // map any legacy WL_FSR_BACKEND_AUTO directly to the device's optimal static backend (Full NPU Async or FSR 3.1).
+    (void)fps_limit;
+    (void)anti_throttle;
+    (void)thermal_headroom;
+    (void)batt_temp_c;
+    int is_auto = 0;
     int thermal_cooling = 0;
-    int backend = requested_backend;
-    if (is_auto) {
-        auto_select_backend(p, fps_limit, has_supported_npu,
-                            anti_throttle, thermal_headroom, batt_temp_c,
-                            &backend, &npu_sync, &thermal_cooling);
-    } else {
+    int backend = (requested_backend == WL_FSR_BACKEND_AUTO)
+                  ? (has_supported_npu ? WL_FSR_BACKEND_FSR4_1_FULL_NPU : WL_FSR_BACKEND_FSR3_GPU)
+                  : requested_backend;
+    {
 #if !WL_ENABLE_DEPRECATED_FSR411_FULL
         if (backend == WL_FSR_BACKEND_FSR4_1_FULL_NPU) {
             backend = WL_FSR_BACKEND_FSR4_1_LITE_NPU;

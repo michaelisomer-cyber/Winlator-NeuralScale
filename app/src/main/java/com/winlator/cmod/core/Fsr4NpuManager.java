@@ -259,13 +259,17 @@ public final class Fsr4NpuManager {
         }
     }
 
+    public static String defaultBackendForDevice() {
+        return hasSupportedHexagonNpu() ? BACKEND_FSR4_1_FULL_NPU : BACKEND_FSR3_GPU;
+    }
+
     public static String normalizeEngine(String raw) {
-        if (raw == null) return BACKEND_AUTO;
+        if (raw == null) return defaultBackendForDevice();
         String s = raw.trim().toLowerCase();
         switch (s) {
             case BACKEND_AUTO:
             case "automatic":
-                return BACKEND_AUTO;
+                return defaultBackendForDevice();
             case BACKEND_FSR3_GPU:
             case "fsr3":
             case "gpu":
@@ -297,12 +301,12 @@ public final class Fsr4NpuManager {
             case "fsr412_lite_gpu":
                 return BACKEND_FSR4_1_LITE_GPU;
             default:
-                return BACKEND_AUTO;
+                return defaultBackendForDevice();
         }
     }
 
     public static boolean isAutoBackend(String backend) {
-        return BACKEND_AUTO.equals(normalizeEngine(backend));
+        return false;
     }
 
     public static boolean isNpuBackend(String backend) {

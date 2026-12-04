@@ -62,7 +62,6 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private const val PRIMARY_OFF = "off"
-private const val PRIMARY_AUTO = "auto"
 private const val PRIMARY_FSR3_GPU = "fsr3_gpu"
 private const val PRIMARY_SGSR2_GPU = "sgsr2_gpu"
 private const val PRIMARY_FSR4_1_LITE_NPU = "fsr4_1_lite_npu"
@@ -72,12 +71,11 @@ private const val PRIMARY_FSR4_1_FULL_GPU = "fsr4_1_full_gpu"
 
 private val primaryBackendEntries = linkedMapOf(
     PRIMARY_OFF to "Off (Normal Device \u2014 No Spoof)",
-    PRIMARY_AUTO to "Automatic (Smart \u2022 30s FPS/Power/Cap)",
+    PRIMARY_FSR4_1_FULL_NPU to "FSR 4.1.1 Full (Hexagon NPU \u2022 Best Quality)",
+    PRIMARY_FSR4_1_LITE_NPU to "FSR 4.1.2 Lite (Hexagon NPU)",
     PRIMARY_FSR3_GPU to "FSR 3.1 (GPU \u2022 Safe Default)",
     PRIMARY_SGSR2_GPU to "Snapdragon GSR 2 (Adreno GPU \u2022 Fastest)",
-    PRIMARY_FSR4_1_LITE_NPU to "FSR 4.1.2 Lite (Hexagon NPU)",
     PRIMARY_FSR4_1_LITE_GPU to "FSR 4.1.2 Lite (Adreno GPU)",
-    PRIMARY_FSR4_1_FULL_NPU to "FSR 4.1.1 Full (Hexagon NPU)",
     PRIMARY_FSR4_1_FULL_GPU to "FSR 4.1.1 Full (Adreno GPU)"
 )
 
@@ -99,14 +97,13 @@ private val fsr4PowerEntries = linkedMapOf(
 private fun toPrimaryId(normMode: String, normBackend: String): String {
     if (normMode == Fsr4NpuManager.MODE_OFF) return PRIMARY_OFF
     return when (normBackend) {
-        Fsr4NpuManager.BACKEND_AUTO -> PRIMARY_AUTO
         Fsr4NpuManager.BACKEND_FSR3_GPU -> PRIMARY_FSR3_GPU
         Fsr4NpuManager.BACKEND_SGSR2_GPU -> PRIMARY_SGSR2_GPU
         Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU -> PRIMARY_FSR4_1_LITE_NPU
         Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU -> PRIMARY_FSR4_1_LITE_GPU
         Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU -> PRIMARY_FSR4_1_FULL_NPU
         Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU -> PRIMARY_FSR4_1_FULL_GPU
-        else -> PRIMARY_AUTO
+        else -> if (Fsr4NpuManager.hasSupportedHexagonNpu()) PRIMARY_FSR4_1_FULL_NPU else PRIMARY_FSR3_GPU
     }
 }
 
@@ -121,7 +118,7 @@ private fun toPrimaryId(normMode: String, normBackend: String): String {
 fun Fsr4NpuSettingsCard(
     mode: String,
     power: String,
-    engine: String = Fsr4NpuManager.BACKEND_AUTO,
+    engine: String = Fsr4NpuManager.defaultBackendForDevice(),
     npuSync: String = Fsr4NpuManager.SYNC_ASYNC,
     sharpnessPct: Int = Fsr4NpuManager.DEFAULT_SHARPNESS_PCT,
     antiThrottle: Boolean = false,
@@ -150,31 +147,27 @@ fun Fsr4NpuSettingsCard(
 
     val primaryId = toPrimaryId(normMode, normBackend)
     val enabled = normMode != Fsr4NpuManager.MODE_OFF
-    val isAuto = Fsr4NpuManager.isAutoBackend(normBackend)
     val isNpu = Fsr4NpuManager.isNpuBackend(normBackend)
-    val hasNpuHw = Fsr4NpuManager.hasSupportedHexagonNpu()
     val nvidiaSpoofOn = Fsr4NpuManager.usesNvidiaSpoof(normMode)
+    @Suppress("UNUSED_VARIABLE") val ignoredAntiThrottle = antiThrottle
+    @Suppress("UNUSED_VARIABLE") val ignoredFpsLimit = fpsLimit
+    @Suppress("UNUSED_VARIABLE") val ignoredAntiThrottleCb = onAntiThrottleChanged
 
     var showGamePicker by remember { mutableStateOf(false) }
 
     val description = when {
         !enabled ->
             "Normal device mode \u2014 upscaler bridge disabled, no GPU spoofing, and original Wine prefix restored."
-        isAuto ->
-            if (hasNpuHw)
-                "Smart Automatic (Hexagon NPU detected): runs pipelined Async NPU for maximum FPS and efficiency, adapting automatically across FSR 4.1, FSR 3.1, and SGSR 2."
-            else
-                "Smart Automatic (GPU-only device): never enables NPU; starts safely on FSR 3.1 GPU and adapts over 30-second averages across SGSR 2, FSR 3.1, and Lite GPU."
         normBackend == Fsr4NpuManager.BACKEND_FSR3_GPU ->
             "AMD FSR 3.1 temporal upscaling directly on Adreno GPU (0 NPU W, zero handoff latency, RDR2 DLSS exposure/reactive/subrect fixed)."
         normBackend == Fsr4NpuManager.BACKEND_SGSR2_GPU ->
             "Qualcomm Snapdragon Game Super Resolution 2 (3-pass CS) on Adreno GPU \u2014 packed 32-bit YCoCg bandwidth, lowest GPU frame time."
         normBackend == Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU ->
-            "AMD FSR 4.1.2 Lite INT8 on Hexagon HTP NPU \u2014 zero-copy AHB native S8 graph, inter-frame micro-sleep, direct output write."
+            "AMD FSR 4.1.2 Lite INT8 on Hexagon HTP NPU (Async) \u2014 zero-copy AHB native S8 graph, low-power adaptive HTP, direct output write."
         normBackend == Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU ->
             "AMD FSR 4.1.2 Lite INT8 pure Vulkan DP4a compute on Adreno GPU \u2014 direct output write, SPD skip, native Adreno waves."
         normBackend == Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU ->
-            "AMD FSR 4.1.1 Full INT8 (12-block U-Net) on Hexagon HTP NPU \u2014 zero-copy AHB native S8 graph, fused GPU postpass, inter-frame micro-sleep."
+            "AMD FSR 4.1.1 Full INT8 (12-block U-Net) on Hexagon HTP NPU (Async) \u2014 zero-copy AHB native S8 graph, low-power adaptive HTP, fused GPU postpass."
         else ->
             "AMD FSR 4.1.1 Full INT8 (28-pass) pure Vulkan DP4a compute on Adreno GPU \u2014 direct output write and SPD skip."
     }
@@ -203,7 +196,6 @@ fun Fsr4NpuSettingsCard(
                 } else {
                     if (!enabled) onModeChanged(Fsr4NpuManager.MODE_DLSS)
                     val newBackend = when (chosen) {
-                        PRIMARY_AUTO -> Fsr4NpuManager.BACKEND_AUTO
                         PRIMARY_FSR3_GPU -> Fsr4NpuManager.BACKEND_FSR3_GPU
                         PRIMARY_SGSR2_GPU -> Fsr4NpuManager.BACKEND_SGSR2_GPU
                         PRIMARY_FSR4_1_LITE_NPU -> Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU
@@ -254,30 +246,7 @@ fun Fsr4NpuSettingsCard(
             }
         }
         if (enabled) {
-            if (isAuto) {
-                SettingsDivider()
-                if (fpsLimit > 0) {
-                    SettingToggle(
-                        label = "Enable Anti-Throttling Mechanism",
-                        checked = antiThrottle,
-                        onChanged = onAntiThrottleChanged
-                    )
-                    Text(
-                        "Recommended with capped FPS ($fpsLimit FPS): proactively steps to FSR 3.1 near ~42\u00b0C before OEM clock throttling and climbs back at \u226439.5\u00b0C.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
-                    )
-                } else {
-                    Text(
-                        "Tip: Cap FPS (e.g. 30/40 FPS) in the sidebar or frame-rate limit to keep the GPU cooler and unlock the Anti-Throttling mechanism.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
-                    )
-                }
-            }
-            if (isNpu || (isAuto && hasNpuHw)) {
+            if (isNpu) {
                 SettingsDivider()
                 SettingMappedChoice(
                     label = "Hexagon NPU Power Profile",

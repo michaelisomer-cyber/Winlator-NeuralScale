@@ -358,8 +358,6 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
     val launchUsesNv = com.winlator.cmod.core.Fsr4NpuManager.usesNvidiaSpoof(launchMode)
     val needsRestart = launchMode != savedMode
     val isNpuBackend = com.winlator.cmod.core.Fsr4NpuManager.isNpuBackend(status.engine)
-    val isAutoBackend = com.winlator.cmod.core.Fsr4NpuManager.isAutoBackend(status.engine)
-    val liveFpsCap = maxOf(state.activity.liveFpsLimit, status.fpsLimit)
     val isFallback = status.backendTag.contains("fallback", ignoreCase = true) ||
         status.backendTag.contains("warmup", ignoreCase = true)
 
@@ -386,19 +384,16 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
 
     val backendRows = listOf(
         listOf(
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_AUTO to "Automatic (Smart 30s)"
-        ),
-        listOf(
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR3_GPU to "FSR 3.1",
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_SGSR2_GPU to "Snapdragon GSR 2"
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU to "4.1 Full NPU",
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU to "4.1 Full GPU"
         ),
         listOf(
             com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU to "4.1 Lite NPU",
             com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU to "4.1 Lite GPU"
         ),
         listOf(
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU to "4.1 Full NPU",
-            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR4_1_FULL_GPU to "4.1 Full GPU"
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_FSR3_GPU to "FSR 3.1",
+            com.winlator.cmod.core.Fsr4NpuManager.BACKEND_SGSR2_GPU to "Snapdragon GSR 2"
         )
     )
 
@@ -442,7 +437,7 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
             }
 
             // Live mid-game mode switcher
-            backendRows.forEachIndexed { rowIdx, row ->
+            backendRows.forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     row.forEach { (id, label) ->
                         val selected = status.engine == id
@@ -454,44 +449,6 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
                             },
                             label = { Text(label, maxLines = 1, fontSize = 10.sp, overflow = TextOverflow.Ellipsis) },
                             modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-                // Anti-Throttling mechanism ONLY exists inside Automatic mode — and its button appears ONLY when FPS is capped
-                if (rowIdx == 0 && isAutoBackend) {
-                    if (liveFpsCap > 0) {
-                        val tempSuffix = if (status.battTempC > 0f) {
-                            String.format(java.util.Locale.ENGLISH, " \u2022 %.1f\u00b0C", status.battTempC)
-                        } else ""
-                        FilterChip(
-                            selected = status.antiThrottle,
-                            onClick = {
-                                state.activity.setFsr4AntiThrottleEnabled(!status.antiThrottle)
-                                state.refresh()
-                            },
-                            label = {
-                                Text(
-                                    if (status.antiThrottle) "Anti-Throttling: ON$tempSuffix"
-                                    else "Enable Anti-Throttling Mechanism",
-                                    maxLines = 1,
-                                    fontSize = 10.sp,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(
-                            "Recommended with capped FPS ($liveFpsCap FPS): steps to FSR 3.1 near ~42\u00b0C before OEM throttling; climbs back at \u226439.5\u00b0C.",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Text(
-                            "Tip: Cap FPS (e.g. 30/40) to cut GPU heat & unlock the Anti-Throttling mechanism.",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
