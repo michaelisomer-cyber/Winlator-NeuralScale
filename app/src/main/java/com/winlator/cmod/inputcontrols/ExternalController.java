@@ -28,6 +28,9 @@ import java.util.Map;
  *  - Independent D-pad (never blocked by left stick tilt)
  */
 public class ExternalController {
+    public static final String WILDCARD_ID = "*";
+    public static final String WILDCARD_NAME = "Any External Controller";
+
     public static final byte IDX_BUTTON_A = 0;
     public static final byte IDX_BUTTON_B = 1;
     public static final byte IDX_BUTTON_X = 2;
@@ -108,7 +111,21 @@ public class ExternalController {
         return this.deviceId;
     }
 
+    public boolean isWildcard() {
+        return WILDCARD_ID.equals(id);
+    }
+
+    public static ExternalController createWildcard() {
+        ExternalController controller = new ExternalController();
+        controller.setId(WILDCARD_ID);
+        controller.setName(WILDCARD_NAME);
+        return controller;
+    }
+
     public boolean isConnected() {
+        if (isWildcard()) {
+            return !getControllers().isEmpty();
+        }
         for (int devId : InputDevice.getDeviceIds()) {
             InputDevice device = InputDevice.getDevice(devId);
             if (isGameController(device) && id != null && id.equals(device.getDescriptor())) return true;
@@ -532,24 +549,32 @@ public class ExternalController {
         if (device.isVirtual() || isSystemVirtualInputName(device.getName())) return false;
         int sources = device.getSources();
         boolean gamepad = (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
-        boolean joystick = (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
-                && (sources & InputDevice.SOURCE_MOUSE) == 0;
-        if (gamepad) {
-            if (device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC) return true;
-        } else if (!joystick) {
-            return false;
-        } else if (device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
-            return true;
-        }
+        boolean joystick = (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+        if (!gamepad && !joystick) return false;
 
-        for (int axis : JOYSTICK_AXES) {
-            InputDevice.MotionRange range = findMotionRange(device, axis, InputDevice.SOURCE_JOYSTICK);
-            if (range != null && range.getMax() > range.getMin()) return true;
-        }
+        boolean hasMouse = (sources & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE;
+        boolean alphabeticKeyboard = device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+
+        // Standard dedicated gamepads / joysticks (no alphabetic keyboard, no mouse-only touchpad ambiguity)
+        if (gamepad && !alphabeticKeyboard) return true;
+        if (joystick && !hasMouse && !alphabeticKeyboard) return true;
+
+        // Hybrid controllers (DualSense/PS4 touchpad reporting SOURCE_MOUSE, or Flydigi/8BitDo/GameSir
+        // reporting keyboard+joystick): accept whenever real gamepad buttons or twin-axis joystick exist.
         for (boolean present : device.hasKeys(CONTROLLER_BUTTONS)) {
             if (present) return true;
         }
-        return false;
+        boolean hasX = false;
+        boolean hasY = false;
+        for (int axis : JOYSTICK_AXES) {
+            InputDevice.MotionRange range = findMotionRange(device, axis, InputDevice.SOURCE_JOYSTICK);
+            if (range != null && range.getMax() > range.getMin()) {
+                if (axis == MotionEvent.AXIS_X) hasX = true;
+                else if (axis == MotionEvent.AXIS_Y) hasY = true;
+                else if (!hasMouse) return true;
+            }
+        }
+        return hasX && hasY;
     }
 
     public static boolean isControllerKeyEvent(KeyEvent event) {

@@ -17,8 +17,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -59,6 +62,9 @@ interface ExternalControllerBindingsCallbacks {
     fun onBack()
     fun onRemove(keyCode: Int)
     fun onBindingSelected(keyCode: Int, type: Int, position: Int)
+    fun onAddControl(keyCode: Int)
+    fun onLoadXboxDefaults()
+    fun onClearAll()
 }
 
 class ExternalControllerBindingsState {
@@ -107,7 +113,37 @@ private fun ExternalControllerBindingsScreen(
     val listState = rememberLazyListState()
     val types = stringArrayResource(R.array.binding_type_entries)
     var editingKey by rememberSaveable { mutableStateOf<Int?>(null) }
+    var showAddControlDialog by rememberSaveable { mutableStateOf(false) }
     val editingItem = state.items.firstOrNull { it.keyCode == editingKey }
+
+    val standardControls = remember {
+        listOf(
+            "Button A" to android.view.KeyEvent.KEYCODE_BUTTON_A,
+            "Button B" to android.view.KeyEvent.KEYCODE_BUTTON_B,
+            "Button X" to android.view.KeyEvent.KEYCODE_BUTTON_X,
+            "Button Y" to android.view.KeyEvent.KEYCODE_BUTTON_Y,
+            "L1 (LB)" to android.view.KeyEvent.KEYCODE_BUTTON_L1,
+            "R1 (RB)" to android.view.KeyEvent.KEYCODE_BUTTON_R1,
+            "L2 (LT)" to android.view.KeyEvent.KEYCODE_BUTTON_L2,
+            "R2 (RT)" to android.view.KeyEvent.KEYCODE_BUTTON_R2,
+            "L3 (Left Stick Click)" to android.view.KeyEvent.KEYCODE_BUTTON_THUMBL,
+            "R3 (Right Stick Click)" to android.view.KeyEvent.KEYCODE_BUTTON_THUMBR,
+            "Start (Menu)" to android.view.KeyEvent.KEYCODE_BUTTON_START,
+            "Select (View)" to android.view.KeyEvent.KEYCODE_BUTTON_SELECT,
+            "D-Pad Up" to android.view.KeyEvent.KEYCODE_DPAD_UP,
+            "D-Pad Down" to android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+            "D-Pad Left" to android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+            "D-Pad Right" to android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+            "Left Stick Up (Y-)" to com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_Y_NEGATIVE.toInt(),
+            "Left Stick Down (Y+)" to com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_Y_POSITIVE.toInt(),
+            "Left Stick Left (X-)" to com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_X_NEGATIVE.toInt(),
+            "Left Stick Right (X+)" to com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_X_POSITIVE.toInt(),
+            "Right Stick Up (RZ-)" to com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_RZ_NEGATIVE.toInt(),
+            "Right Stick Down (RZ+)" to com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_RZ_POSITIVE.toInt(),
+            "Right Stick Left (Z-)" to com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_Z_NEGATIVE.toInt(),
+            "Right Stick Right (Z+)" to com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_Z_POSITIVE.toInt()
+        )
+    }
 
     LaunchedEffect(state.activation) {
         val index = state.items.indexOfFirst { it.keyCode == state.activeKeyCode }
@@ -125,17 +161,47 @@ private fun ExternalControllerBindingsScreen(
                             stringResource(androidx.appcompat.R.string.abc_action_bar_up_description)
                         )
                     }
+                },
+                actions = {
+                    IconButton(onClick = { showAddControlDialog = true }) {
+                        Icon(Icons.Outlined.Add, "Add button or axis")
+                    }
+                    if (state.items.isNotEmpty()) {
+                        IconButton(onClick = callbacks::onClearAll) {
+                            Icon(Icons.Outlined.RestartAlt, "Reset to native passthrough")
+                        }
+                    }
                 }
             )
         }
     ) { padding ->
         if (state.items.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding).padding(24.dp), Alignment.Center) {
-                Text(
-                    stringResource(R.string.press_any_button_on_your_controller),
-                    style = MaterialTheme.typography.headlineSmall,
-                    textAlign = TextAlign.Center
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        stringResource(R.string.press_any_button_on_your_controller),
+                        style = MaterialTheme.typography.headlineSmall,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        "Unmapped controls pass through natively as an Xbox 360 controller. Add only the buttons you want to remap, or load standard Xbox bindings below.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { showAddControlDialog = true }) {
+                            Icon(Icons.Outlined.Add, null)
+                            Text(" Add Control")
+                        }
+                        OutlinedButton(onClick = callbacks::onLoadXboxDefaults) {
+                            Text("Load Xbox Defaults")
+                        }
+                    }
+                }
             }
         } else {
             LazyColumn(
@@ -192,6 +258,33 @@ private fun ExternalControllerBindingsScreen(
                 }
             }
         }
+    }
+
+    if (showAddControlDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddControlDialog = false },
+            title = { Text("Add Button or Axis") },
+            text = {
+                LazyColumn {
+                    items(standardControls) { (label, code) ->
+                        TextButton(
+                            onClick = {
+                                showAddControlDialog = false
+                                callbacks.onAddControl(code)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(label, Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAddControlDialog = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        )
     }
 
     if (editingItem != null) {

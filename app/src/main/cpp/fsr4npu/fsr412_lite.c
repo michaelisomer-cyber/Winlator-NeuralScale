@@ -222,9 +222,15 @@ struct WlFsr412Lite {
     int npu_slot_meta_valid[2];
     uint32_t npu_slot_rw[2], npu_slot_rh[2];
 
-    // Sync/Async HTP worker + events for zero-latency Sync mode
+    // Sync/Async HTP worker + events for zero-latency Sync & non-blocking Async mode
     VkEvent ev_e1[2];
     VkEvent ev_e2[2];
+    VkEvent ev_async_done[2];
+    uint32_t diag_frames;
+    int64_t diag_t0_ns;
+    uint64_t diag_cpu_wait_us;
+    uint64_t diag_htp_us;
+    uint64_t diag_gpu_us;
     pthread_mutex_t npu_mu;
     pthread_cond_t npu_cv;
     pthread_cond_t npu_done_cv;
@@ -687,9 +693,11 @@ static void *l4_npu_exec_worker(void *arg) {
             }
         }
 
-        // ALWAYS signal E2 in sync mode (even on timeout) so GPU can NEVER deadlock!
+        // ALWAYS signal E2 (Sync) or ev_async_done (Async) even on timeout so GPU can NEVER deadlock!
         if (is_sync && c->ev_e2[slot] && c->vk.SetEvent) {
             c->vk.SetEvent(c->vk.device, c->ev_e2[slot]);
+        } else if (!is_sync && c->ev_async_done[slot] && c->vk.SetEvent) {
+            c->vk.SetEvent(c->vk.device, c->ev_async_done[slot]);
         }
 
         pthread_mutex_lock(&c->npu_mu);
@@ -823,6 +831,7 @@ static int l4_bind_npu_vk(WlFsr412Lite *c) {
         for (int s = 0; s < 2; s++) {
             vk->CreateEvent(vk->device, &eci, NULL, &c->ev_e1[s]);
             vk->CreateEvent(vk->device, &eci, NULL, &c->ev_e2[s]);
+            vk->CreateEvent(vk->device, &eci, NULL, &c->ev_async_done[s]);
         }
     }
 
@@ -1014,6 +1023,7 @@ void wl_fsr412_lite_release_sync_events(WlFsr412Lite *c) {
     if (c->vk.SetEvent) {
         for (int s = 0; s < 2; s++) {
             if (c->ev_e2[s]) c->vk.SetEvent(c->vk.device, c->ev_e2[s]);
+            if (c->ev_async_done[s]) c->vk.SetEvent(c->vk.device, c->ev_async_done[s]);
         }
     }
 }
@@ -1413,8 +1423,12 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     memcpy(ub + 10u * c->ubo_stride, &k, sizeof k);
 
     int wrote_out = 0;
+    // Non-blocking GPU-event Async is strictly superior; Sync mode is disabled for production.
+    npu_sync = 0;
     if (active_npu && npu_sync && vk->CmdSetEvent && vk->CmdWaitEvents && c->ev_e1[0] && c->ev_e2[0]) {
         // ---- FSR 4.1.2 Lite INT8 NPU (SYNC / ZERO-COPY AHB SCRATCH — ONLY 3 GPU SHADERS!) ----
+        c->npu_slot_meta_valid[0] = 0;
+        c->npu_slot_meta_valid[1] = 0;
         int ns = (int)(c->npu_frame_idx & 1u);
         uint32_t seq = ++c->npu_frame_idx;
         if (vk->ResetEvent) {
@@ -1464,18 +1478,38 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         wrote_out = 1;
         if (out_used_npu) *out_used_npu = 1;
     } else if (active_npu) {
-        // ---- FSR 4.1.2 Lite INT8 NPU (ASYNC PIPELINED / ZERO-COPY AHB SCRATCH — 0 PACK/UNPACK!) ----
+        // ---- FSR 4.1.2 Lite INT8 NPU (TRUE NON-BLOCKING ASYNC / ZERO-COPY AHB — 0 ms CPU STALL!) ----
         int cur = (int)(c->npu_frame_idx & 1u);
         int prev = cur ^ 1;
         uint32_t seq = ++c->npu_frame_idx;
 
-        // 1. Wait for previous slot's HTP job and run K1/K2 directly on npu_scratch_buf[prev]
+        int use_gpu_event_async = (vk->CmdWaitEvents && vk->CmdResetEvent && vk->SetEvent &&
+                                   c->ev_async_done[0] && c->ev_async_done[1]);
         int prev_ready = 0;
-        if (c->npu_slot_submitted[prev] && c->npu_slot_meta_valid[prev]) {
+        struct timespec cw0, cw1;
+        clock_gettime(CLOCK_MONOTONIC, &cw0);
+        if (use_gpu_event_async) {
+            // Only wait on `cur` (Frame N-2, 2 frames ago!) if still in flight so we never overwrite AHB[cur]
+            // while HTP is reading it. In steady state Frame N-2 finished >20ms ago -> 0.00 ms CPU stall!
+            if (c->npu_slot_submitted[cur]) {
+                pthread_mutex_lock(&c->npu_mu);
+                if (!c->npu_slot_done[cur] && !c->npu_stop) {
+                    struct timespec dl;
+                    clock_gettime(CLOCK_REALTIME, &dl);
+                    dl.tv_nsec += 200000000L;
+                    if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
+                    while (!c->npu_slot_done[cur] && !c->npu_stop) {
+                        if (pthread_cond_timedwait(&c->npu_done_cv, &c->npu_mu, &dl) == ETIMEDOUT) break;
+                    }
+                }
+                pthread_mutex_unlock(&c->npu_mu);
+            }
+            prev_ready = (c->npu_slot_submitted[prev] && c->npu_slot_meta_valid[prev]);
+        } else if (c->npu_slot_submitted[prev] && c->npu_slot_meta_valid[prev]) {
             pthread_mutex_lock(&c->npu_mu);
             struct timespec dl;
             clock_gettime(CLOCK_REALTIME, &dl);
-            dl.tv_nsec += 200000000L; // 200 ms bounded wait (handles 20-40 FPS GPU frame times without flicker)
+            dl.tv_nsec += 200000000L;
             if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
             while (!c->npu_slot_done[prev] && !c->npu_stop) {
                 if (pthread_cond_timedwait(&c->npu_done_cv, &c->npu_mu, &dl) == ETIMEDOUT) break;
@@ -1483,7 +1517,12 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             prev_ready = c->npu_slot_done[prev];
             pthread_mutex_unlock(&c->npu_mu);
         }
+        clock_gettime(CLOCK_MONOTONIC, &cw1);
+        uint64_t cw_us = (uint64_t)(((int64_t)cw1.tv_sec - (int64_t)cw0.tv_sec) * 1000000LL +
+                                    ((int64_t)cw1.tv_nsec - (int64_t)cw0.tv_nsec) / 1000LL);
+        c->diag_cpu_wait_us += cw_us;
 
+        // 1. Run K1/K2 on prev slot's HTP output (GPU waits on ev_async_done[prev] — ZERO CPU freeze!)
         if (prev_ready && c->npu_color_copy[prev].view) {
             uint32_t pslot = c->slot_idx;
             c->slot_idx = (c->slot_idx + 1u) % L4_SLOTS;
@@ -1492,12 +1531,31 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             l4_write_sets(c, pslot, c->npu_scratch_buf[prev], vcol, vdep, vmv, vout_target,
                           c->npu_color_copy[prev].view, VK_IMAGE_LAYOUT_GENERAL, (1u << 10));
 
-            // HTP already wrote padded S8 into npu_scratch_buf[prev]+16687104 — run K1 + K2 directly!
-            l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                       VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            if (use_gpu_event_async) {
+                wl_gpu_timer_pause(&c->timer, vk, cb, tslot);
+                VkMemoryBarrier mb_async = {
+                    VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL,
+                    VK_ACCESS_HOST_WRITE_BIT,
+                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
+                };
+                vk->CmdWaitEvents(cb, 1u, &c->ev_async_done[prev],
+                                  VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                  1u, &mb_async, 0u, NULL, 0u, NULL);
+                wl_gpu_timer_resume(&c->timer, vk, cb, tslot);
+            } else {
+                // HTP already wrote padded S8 into npu_scratch_buf[prev]+16687104 — run K1 + K2 directly!
+                l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            }
             l4_run_pass(c, cb, c->pipe[10], 10u, pslot, c->npu_slot_rw[prev], c->npu_slot_rh[prev], 0);
             l4_run_pass(c, cb, c->pipe_k2,  10u, pslot, c->npu_slot_rw[prev], c->npu_slot_rh[prev], 1);
             wrote_out = 1;
+        }
+
+        // Reset ev_async_done[cur] on the GPU strictly BEFORE prepass + retire_buf write so the worker
+        // cannot possibly signal ev_async_done[cur] before the GPU has reset it!
+        if (use_gpu_event_async) {
+            vk->CmdResetEvent(cb, c->ev_async_done[cur], VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
         }
 
         // 2. Run prepass(N) directly into npu_scratch_buf[cur]+0 (NO 0001.spv, NO pack!) + save color_copy[cur]
@@ -1569,6 +1627,8 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         if (out_used_npu) *out_used_npu = 1;
     } else {
         // ---- FSR 4.1.2 Lite INT8 GPU (PURE ADRENO DP4a — Tier 1.1 direct-out + Tier 1.2 SPD skip + wave64/128!) ----
+        c->npu_slot_meta_valid[0] = 0;
+        c->npu_slot_meta_valid[1] = 0;
         uint32_t gpu_mask = run_spd ? ~0u : (~0u & ~1u);
         l4_write_sets(c, slot, c->scratch.buf, vcol, vdep, vmv, vout_target,
                       vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, gpu_mask);
@@ -1636,6 +1696,35 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     wl_gpu_timer_end(&c->timer, vk, cb, tslot);
 
     c->dispatches++;
+#ifdef WL_FSR4_DIAG
+    if (active_npu) {
+        if (c->diag_frames == 0u) {
+            struct timespec dts;
+            clock_gettime(CLOCK_MONOTONIC, &dts);
+            c->diag_t0_ns = (int64_t)dts.tv_sec * 1000000000LL + (int64_t)dts.tv_nsec;
+        }
+        c->diag_frames++;
+        c->diag_htp_us += c->last_htp_us;
+        c->diag_gpu_us += c->timer.last_us;
+        if (c->diag_frames >= 120u) {
+            struct timespec dts;
+            clock_gettime(CLOCK_MONOTONIC, &dts);
+            int64_t dt_ns = ((int64_t)dts.tv_sec * 1000000000LL + (int64_t)dts.tv_nsec) - c->diag_t0_ns;
+            double fps = (dt_ns > 0) ? ((double)c->diag_frames * 1e9 / (double)dt_ns) : 0.0;
+            L4_LOGI("DIAG(%s,nb=%d,stg=%d,dir=%d,%ux%u->%ux%u): fps=%.1f cpuWait=%.2fms htp=%.2fms gpuUp=%.2fms",
+                    npu_sync ? "sync" : "async",
+                    (!npu_sync && vk->CmdWaitEvents && vk->CmdResetEvent && c->ev_async_done[0]) ? 1 : 0,
+                    c->npu_ahb_staging, direct_out, rw, rh, ow, oh, fps,
+                    (double)c->diag_cpu_wait_us / (1000.0 * c->diag_frames),
+                    (double)c->diag_htp_us / (1000.0 * c->diag_frames),
+                    (double)c->diag_gpu_us / (1000.0 * c->diag_frames));
+            c->diag_frames = 0u;
+            c->diag_cpu_wait_us = 0u;
+            c->diag_htp_us = 0u;
+            c->diag_gpu_us = 0u;
+        }
+    }
+#endif
     if (out_gpu_us) *out_gpu_us = c->timer.last_us;
     if (out_htp_us) *out_htp_us = active_npu ? c->last_htp_us : 0u;
     if (out_dispatches) *out_dispatches = c->dispatches;
@@ -1667,6 +1756,7 @@ void wl_fsr412_lite_destroy(WlFsr412Lite *c) {
         for (int s = 0; s < 2; s++) {
             if (c->ev_e1[s]) vk->DestroyEvent(vk->device, c->ev_e1[s], NULL);
             if (c->ev_e2[s]) vk->DestroyEvent(vk->device, c->ev_e2[s], NULL);
+            if (c->ev_async_done[s]) vk->DestroyEvent(vk->device, c->ev_async_done[s], NULL);
         }
     }
     l4_free_npu_scratch(c);

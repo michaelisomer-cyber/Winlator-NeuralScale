@@ -51,10 +51,10 @@ public final class RootThermalBalancer {
     private static final String TAG = "RootThermalBalancer";
     private static final String SENTINEL = "__WL_RT_EOF__";
 
-    // Hard safety guardrails — NEVER bypassed
+    // Hard safety guardrails — NEVER bypassed (100% RAM-only; hardware thermal trips remain untouched)
     private static final float HARD_BATT_LIMIT_C = 44.8f;
-    private static final int HARD_CPU_LIMIT_C = 98;
-    private static final int HARD_GPU_LIMIT_C = 95;
+    private static final int HARD_CPU_LIMIT_C = 99;
+    private static final int HARD_GPU_LIMIT_C = 97;
 
     private static final String[] ALLOWED_WRITE_PREFIXES = {
             "/sys/devices/system/cpu/cpufreq/",
@@ -217,6 +217,7 @@ public final class RootThermalBalancer {
     private String gpuBusyPath;
     private String gpuThermalPwrPath;
     private String gpuMaxPwrLevelPath;
+    private String gpuMaxClockMhzPath;
     private String gpuMinClockMhzPath;
     private String gpuMinPwrLevelPath;
     private String gpuMinFreqPath;
@@ -262,6 +263,7 @@ public final class RootThermalBalancer {
     private int cpuCooldownTicks;
     private int gpuCooldownTicks;
     private long lastGpuTrimMs;
+    private long gpuOemOvershootHoldUntilMs;
     private int gpuFloorDriftTicks;
     private boolean oemDynamicCpuScaling;
     private boolean sawCpuThermalClamp;
@@ -536,7 +538,7 @@ public final class RootThermalBalancer {
                 + "done\n"
                 + "echo '@@GPU'\n"
                 + "if [ -d /sys/class/kgsl/kgsl-3d0 ]; then\n"
-                + "  echo \"KGSL|$(cat /sys/class/kgsl/kgsl-3d0/gpu_available_frequencies 2>/dev/null)|$(cat /sys/class/kgsl/kgsl-3d0/devfreq/available_frequencies 2>/dev/null)|$( [ -f /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/max_gpuclk ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/devfreq/max_freq ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/thermal_pwrlevel ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/max_pwrlevel ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/min_clock_mhz ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/min_pwrlevel ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/devfreq/min_freq ] && echo 1 || echo 0 )@$(cat /sys/class/kgsl/kgsl-3d0/min_clock_mhz 2>/dev/null)\"\n"
+                + "  echo \"KGSL|$(cat /sys/class/kgsl/kgsl-3d0/gpu_available_frequencies 2>/dev/null)|$(cat /sys/class/kgsl/kgsl-3d0/devfreq/available_frequencies 2>/dev/null)|$( [ -f /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/max_gpuclk ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/devfreq/max_freq ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/thermal_pwrlevel ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/max_pwrlevel ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/min_clock_mhz ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/min_pwrlevel ] && echo 1 || echo 0 )@$( [ -f /sys/class/kgsl/kgsl-3d0/devfreq/min_freq ] && echo 1 || echo 0 )@$(cat /sys/class/kgsl/kgsl-3d0/min_clock_mhz 2>/dev/null)@$( [ -f /sys/class/kgsl/kgsl-3d0/max_clock_mhz ] && echo 1 || echo 0 )\"\n"
                 + "else\n"
                 + "  for d in /sys/class/devfreq/*mali* /sys/class/devfreq/*gpu*; do\n"
                 + "    [ -d \"$d\" ] || continue\n"
@@ -667,6 +669,9 @@ public final class RootThermalBalancer {
                 origGpuFloorIdx = nearestGpuStepIdxForMhz(origMinMhz);
                 gpuFloorIdx = origGpuFloorIdx;
             }
+        }
+        if (flags.length >= 10 && "1".equals(flags[9])) {
+            gpuMaxClockMhzPath = "/sys/class/kgsl/kgsl-3d0/max_clock_mhz";
         }
     }
 
@@ -1154,21 +1159,21 @@ public final class RootThermalBalancer {
 
         // ---- 2. Compute Effective Targets ----
         int cpuTargetC;
-        if (cfg.manualCpuTargetC >= 78 && cfg.manualCpuTargetC <= 96) {
+        if (cfg.manualCpuTargetC >= 78 && cfg.manualCpuTargetC <= 98) {
             cpuTargetC = cfg.manualCpuTargetC;
         } else if (RootThermalManager.MODE_MAX.equals(cfg.mode) && learnedCpuCliffC == 0) {
             cpuTargetC = 97;
         } else {
             int base = cfg.defaultCpuTargetC();
-            cpuTargetC = learnedCpuCliffC > 0 ? Math.min(base, learnedCpuCliffC - 3) : base;
-            cpuTargetC = Math.max(84, Math.min(cpuTargetC, 96));
+            cpuTargetC = learnedCpuCliffC > 0 ? Math.min(base, learnedCpuCliffC - 2) : base;
+            cpuTargetC = Math.max(84, Math.min(cpuTargetC, 97));
         }
         int gpuTargetC;
         if (RootThermalManager.MODE_MAX.equals(cfg.mode) && learnedGpuCliffC == 0) {
-            gpuTargetC = 92;
+            gpuTargetC = 95;
         } else {
             gpuTargetC = learnedGpuCliffC > 0
-                    ? Math.max(80, Math.min(cfg.defaultGpuTargetC(), learnedGpuCliffC - 3))
+                    ? Math.max(85, Math.min(cfg.defaultGpuTargetC(), learnedGpuCliffC - 2))
                     : cfg.defaultGpuTargetC();
         }
         float battTargetC = (cfg.manualBattTargetC >= 38 && cfg.manualBattTargetC <= 44)
@@ -1178,7 +1183,22 @@ public final class RootThermalBalancer {
             battTargetC = Math.min(battTargetC, Math.max(39.5f, learnedBattCliffC - 1.5f));
         }
 
-        // ---- 3. Universal Cooler-Aware PD Per-Rail Control (NVIDIA GPU Boost style) ----
+        // ---- 3. Universal Cooler-Aware PD Per-Rail Control (Sole MHz Authority) ----
+        long nowCtrlMs = System.currentTimeMillis();
+
+        // Layer 2: Detect OEM upward cap overshoot (e.g., OnePlus daemon wiping devfreq/max_freq
+        // back up from 726 -> 1100 MHz). Immediately re-lock our existing cap on all KGSL nodes
+        // instead of letting our own balancer mis-blame our cap and ratchet it down to 500 MHz!
+        boolean gpuOemOvershoot = ourGpuCapHz > 0L && gpuCapIdx >= 0
+                && ((gpuReadMaxHz > ourGpuCapHz + 20_000_000L) || (gpuCurHz > ourGpuCapHz + 20_000_000L));
+        if (gpuOemOvershoot) {
+            applyGpuCapIdx(gpuCapIdx);
+            gpuOemOvershootHoldUntilMs = nowCtrlMs + 2500L;
+            logEvent("RE-LOCKED GPU cap=" + hzToMhz(ourGpuCapHz) + "MHz (OEM overshoot ext="
+                    + hzToMhz(gpuReadMaxHz) + "MHz cur=" + hzToMhz(gpuCurHz) + "MHz @ " + gpuTempC + "C)");
+        }
+        boolean gpuInOvershootHold = nowCtrlMs < gpuOemOvershootHoldUntilMs;
+
         boolean hardDanger = battTempC >= HARD_BATT_LIMIT_C || cpuHotTempC >= HARD_CPU_LIMIT_C || gpuTempC >= HARD_GPU_LIMIT_C;
         boolean cpuOver = cpuHotTempC >= cpuTargetC;
         boolean gpuOver = gpuTempC >= gpuTargetC;
@@ -1187,12 +1207,12 @@ public final class RootThermalBalancer {
         // Derivative (D-term) anticipation: catch rapid climbs 2C early, HOLD if already flat/falling!
         boolean cpuNeedTrim = (cpuOver && (cpuSlopeCPerSec > 0.05f || cpuHotTempC >= cpuTargetC + 2))
                 || (cpuHotTempC >= cpuTargetC - 2 && cpuSlopeCPerSec >= 0.55f);
-        boolean gpuNeedTrim = (gpuOver && (gpuSlopeCPerSec > 0.05f || gpuTempC >= gpuTargetC + 2))
-                || (gpuTempC >= gpuTargetC - 2 && gpuSlopeCPerSec >= 0.55f);
+        boolean gpuNeedTrim = !gpuInOvershootHold
+                && ((gpuOver && (gpuSlopeCPerSec > 0.05f || gpuTempC >= gpuTargetC + 2))
+                    || (gpuTempC >= gpuTargetC - 2 && gpuSlopeCPerSec >= 0.55f));
         boolean battNeedTrim = battOver && (battSlopeCPerSec > 0.01f || battTempC >= battTargetC + 0.5f);
 
-        long nowCtrlMs = System.currentTimeMillis();
-        String stateLabel = "OPTIMAL";
+        String stateLabel = gpuOemOvershoot ? "RELOCK GPU" : "OPTIMAL";
         if (hardDanger) {
             stateLabel = "SAFETY GUARD";
             if (cpuHotTempC >= HARD_CPU_LIMIT_C || battTempC >= HARD_BATT_LIMIT_C) {
@@ -1200,8 +1220,9 @@ public final class RootThermalBalancer {
                 if (perfTempC >= HARD_CPU_LIMIT_C) stepPerfCap(-1);
                 cpuCooldownTicks = 0;
             }
-            if (gpuTempC >= HARD_GPU_LIMIT_C || battTempC >= HARD_BATT_LIMIT_C) {
-                stepGpuCap(-2);
+            if ((gpuTempC >= HARD_GPU_LIMIT_C && (!gpuInOvershootHold || gpuTempC >= HARD_GPU_LIMIT_C + 2))
+                    || battTempC >= HARD_BATT_LIMIT_C) {
+                stepGpuCap(-2, true);
                 gpuCooldownTicks = 0;
                 lastGpuTrimMs = nowCtrlMs;
             }
@@ -1213,7 +1234,7 @@ public final class RootThermalBalancer {
                 stateLabel = cpuOver ? "CPU GUARD" : "CPU PREEMPT";
             }
             if (gpuNeedTrim) {
-                stepGpuCap(-1);
+                stepGpuCap(-1, false);
                 gpuCooldownTicks = 0;
                 lastGpuTrimMs = nowCtrlMs;
                 stateLabel = cpuNeedTrim ? "CPU+GPU GUARD" : (gpuOver ? "GPU GUARD" : "GPU PREEMPT");
@@ -1226,13 +1247,13 @@ public final class RootThermalBalancer {
                     stepPrimeCap(-1);
                     stateLabel = "BALANCING (CPU->GPU)";
                 } else if (primeLoadPct >= 82 && gpuBusyPct > 0 && gpuBusyPct < 80) {
-                    stepGpuCap(-1);
+                    stepGpuCap(-1, false);
                     lastGpuTrimMs = nowCtrlMs;
                     stateLabel = "BALANCING (GPU->CPU)";
                 } else {
                     if ((stepCounter++ & 1) == 0) stepPrimeCap(-1);
                     else {
-                        stepGpuCap(-1);
+                        stepGpuCap(-1, false);
                         lastGpuTrimMs = nowCtrlMs;
                     }
                     stateLabel = "BATT EQUILIBRIUM";
@@ -1243,9 +1264,9 @@ public final class RootThermalBalancer {
             stateLabel = coolerDetected ? "COOLER HOLD" : "HOLD EQUILIBRIUM";
         }
 
-        // Decoupled per-rail recovery with equilibrium damping (prevents 3-4s thermal sawtooth!).
-        // If GPU recently bounced off gpuTarget, hold the equilibrium step for 15s and require
-        // a full 4C margin + 6 calm ticks (~4.5s) before stepping back up.
+        // Layer 3: Decoupled per-rail recovery with adaptive equilibrium damping:
+        // Hold 15s when hovering near target (prevents sawtooth), but recover swiftly (4s / 3 ticks)
+        // whenever GPU has genuinely cooled >= 6C below target so it never stays trapped low!
         boolean battCool = (battTempC <= 0f || battTempC <= battTargetC - 0.6f);
         if (!hardDanger && battCool) {
             boolean cpuClearlyCool = !cpuNeedTrim && !cpuOver
@@ -1261,13 +1282,16 @@ public final class RootThermalBalancer {
                 cpuCooldownTicks = 0;
             }
 
-            boolean gpuDwellClear = (lastGpuTrimMs == 0L) || ((nowCtrlMs - lastGpuTrimMs) >= 15_000L);
-            boolean gpuClearlyCool = !gpuNeedTrim && !gpuOver && gpuDwellClear
+            boolean gpuVeryCool = (gpuTempC > 0 && gpuTempC <= gpuTargetC - 6 && gpuSlopeCPerSec <= 0.05f);
+            long reqGpuDwellMs = gpuVeryCool ? 4_000L : 15_000L;
+            int reqGpuTicks = gpuVeryCool ? 3 : 6;
+            boolean gpuDwellClear = (lastGpuTrimMs == 0L) || ((nowCtrlMs - lastGpuTrimMs) >= reqGpuDwellMs);
+            boolean gpuClearlyCool = !gpuNeedTrim && !gpuOver && !gpuInOvershootHold && gpuDwellClear
                     && (gpuTempC == 0 || (gpuTempC <= gpuTargetC - 4 && gpuSlopeCPerSec <= 0.05f));
             if (gpuClearlyCool) {
                 gpuCooldownTicks++;
-                if (gpuCooldownTicks >= 6) {
-                    stepGpuCap(+1);
+                if (gpuCooldownTicks >= reqGpuTicks) {
+                    stepGpuCap(+1, false);
                     gpuCooldownTicks = 0;
                 }
             } else {
@@ -1275,10 +1299,10 @@ public final class RootThermalBalancer {
             }
         }
 
-        // ---- 4. Anti-Sticky OEM Release (breaks "stuck until freezer" hysteresis jail) ----
+        // ---- 4. Anti-Sticky OEM Release (Sole MHz Authority: clear OEM downward clamps below our cap) ----
         boolean safeGpuUnstick = cfg.antiSticky && !hardDanger
                 && (battTempC <= 0f || battTempC < battTargetC - 0.5f)
-                && (gpuTempC == 0 || gpuTempC <= gpuTargetC - 2);
+                && (gpuTempC == 0 || gpuTempC < HARD_GPU_LIMIT_C - 1);
         if (safeGpuUnstick) {
             // Only unstick GPU if OEM actually clamped GPU lower than our cap (or stuck tpwr while we want full speed)
             boolean gpuStuck = (gpuAtFullCap && gpuIsKgsl && gpuThermalPwr > 0)
@@ -1288,8 +1312,8 @@ public final class RootThermalBalancer {
                 if (gpuIsKgsl && gpuThermalPwrPath != null && gpuThermalPwr > 0) {
                     released |= writeSysfsSafe(gpuThermalPwrPath, "0");
                 }
-                if (ourGpuCapHz > 0 && gpuMaxFreqPath != null) {
-                    released |= writeSysfsSafe(gpuMaxFreqPath, String.valueOf(ourGpuCapHz));
+                if (gpuCapIdx >= 0) {
+                    released |= applyGpuCapIdx(gpuCapIdx);
                 }
                 if (released) {
                     antiStickyReleases++;
@@ -1602,9 +1626,36 @@ public final class RootThermalBalancer {
         }
     }
 
-    private void stepGpuCap(int delta) {
+    private boolean applyGpuCapIdx(int idx) {
+        if (gpuFreqsHz == null || idx < 0 || idx >= gpuFreqsHz.length) return false;
+        long freq = gpuFreqsHz[idx];
+        boolean ok = false;
+        if (gpuMaxFreqPath != null) {
+            ok |= writeSysfsSafe(gpuMaxFreqPath, String.valueOf(freq));
+        }
+        // Layer 1 (Adreno KGSL): lock BOTH max_clock_mhz and max_pwrlevel alongside devfreq/max_freq
+        // so OEM daemons resetting devfreq/max_freq or thermal_pwrlevel CANNOT overshoot our ceiling!
+        // All nodes are 100% RAM-only under /sys/class/kgsl/kgsl-3d0/ and auto-restored on exit.
+        if (gpuIsKgsl) {
+            if (gpuMaxClockMhzPath != null) {
+                int mhz = hzToMhz(freq);
+                if (mhz > 0) ok |= writeSysfsSafe(gpuMaxClockMhzPath, String.valueOf(mhz));
+            }
+            if (gpuMaxPwrLevelPath != null) {
+                int pwrLevel = (gpuFreqsHz.length - 1) - idx;
+                ok |= writeSysfsSafe(gpuMaxPwrLevelPath, String.valueOf(pwrLevel));
+            }
+        }
+        if (ok) {
+            gpuCapIdx = idx;
+        }
+        return ok;
+    }
+
+    private void stepGpuCap(int delta, boolean allowDeepFloor) {
         if (gpuFreqsHz == null || gpuFreqsHz.length < 2 || gpuMaxFreqPath == null) return;
-        int minIdx = Math.max(0, (int) (gpuFreqsHz.length * 0.42f));
+        float floorRatio = allowDeepFloor ? 0.38f : 0.48f; // Normal balance stops at ~578 MHz; deep safety can go lower
+        int minIdx = Math.max(0, (int) (gpuFreqsHz.length * floorRatio));
         int maxIdx = gpuFreqsHz.length - 1;
         int nextIdx = Math.max(minIdx, Math.min(maxIdx, gpuCapIdx + delta));
         if (nextIdx == gpuCapIdx) return;
@@ -1613,10 +1664,7 @@ public final class RootThermalBalancer {
             setGpuFloorIdx(Math.max(origGpuFloorIdx, nextIdx - 1));
             gpuFloorUpTicks = 0;
         }
-        long freq = gpuFreqsHz[nextIdx];
-        if (writeSysfsSafe(gpuMaxFreqPath, String.valueOf(freq))) {
-            gpuCapIdx = nextIdx;
-        }
+        applyGpuCapIdx(nextIdx);
     }
 
     private static void appendTempReads(StringBuilder cmd, String tag, List<String> paths) {

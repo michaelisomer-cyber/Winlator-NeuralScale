@@ -91,25 +91,25 @@ public final class RootThermalManager {
 
         public int defaultCpuTargetC() {
             switch (mode) {
-                case MODE_MAX:  return 95;
-                case MODE_COOL: return 84;
-                default:        return 91;
+                case MODE_MAX:  return 97;
+                case MODE_COOL: return 86;
+                default:        return 95;
             }
         }
 
         public int defaultGpuTargetC() {
             switch (mode) {
-                case MODE_MAX:  return 88;
-                case MODE_COOL: return 79;
-                default:        return 85;
+                case MODE_MAX:  return 95;
+                case MODE_COOL: return 82;
+                default:        return 93;
             }
         }
 
         public float defaultBattTargetC() {
             switch (mode) {
-                case MODE_MAX:  return 43.8f;
+                case MODE_MAX:  return 44.0f;
                 case MODE_COOL: return 39.5f;
-                default:        return 42.0f;
+                default:        return 43.0f;
             }
         }
     }

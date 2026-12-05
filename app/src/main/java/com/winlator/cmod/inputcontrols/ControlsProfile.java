@@ -71,8 +71,21 @@ public class ControlsProfile implements Comparable<ControlsProfile> {
     }
 
     public ExternalController addController(String id) {
+        if (id == null || id.isEmpty()) id = ExternalController.WILDCARD_ID;
         ExternalController controller = getController(id);
-        if (controller == null) controllers.add(controller = ExternalController.getController(id));
+        if (controller == null) {
+            if (ExternalController.WILDCARD_ID.equals(id)) {
+                controller = ExternalController.createWildcard();
+            } else {
+                controller = ExternalController.getController(id);
+                if (controller == null) {
+                    controller = new ExternalController();
+                    controller.setId(id);
+                    controller.setName("External Controller");
+                }
+            }
+            controllers.add(controller);
+        }
         controllersLoaded = true;
         return controller;
     }
@@ -83,8 +96,11 @@ public class ControlsProfile implements Comparable<ControlsProfile> {
     }
 
     public ExternalController getController(String id) {
+        if (id == null) return null;
         if (!controllersLoaded) loadControllers();
-        for (ExternalController controller : controllers) if (controller.getId().equals(id)) return controller;
+        for (ExternalController controller : controllers) {
+            if (controller != null && id.equals(controller.getId())) return controller;
+        }
         return null;
     }
 
@@ -92,6 +108,9 @@ public class ControlsProfile implements Comparable<ControlsProfile> {
         InputDevice device = InputDevice.getDevice(deviceId);
         if (!ExternalController.isGameController(device)) return null;
         ExternalController controller = getController(device.getDescriptor());
+        if (controller == null) {
+            controller = getController(ExternalController.WILDCARD_ID);
+        }
         if (controller != null) controller.setDeviceId(deviceId);
         return controller;
     }

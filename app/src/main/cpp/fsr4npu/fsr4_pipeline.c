@@ -849,12 +849,10 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
 
     int force_bypass      = cfg ? cfg->force_bypass : 0;
     int requested_backend = cfg ? cfg->backend : WL_FSR_BACKEND_AUTO;
-    int npu_sync          = cfg ? cfg->npu_sync : 0;
+    int npu_sync          = 0; /* Sync removed: non-blocking GPU-event Async is strictly faster on both Lite & Full */
     int fps_limit         = cfg ? cfg->fps_limit : 0;
     int has_supported_npu = cfg ? cfg->has_supported_npu : 0;
-    int anti_throttle     = cfg ? cfg->anti_throttle : 0;
-    float thermal_headroom = cfg ? cfg->thermal_headroom : -1.0f;
-    float batt_temp_c     = cfg ? cfg->batt_temp_c : 0.0f;
+    (void)fps_limit;
     float sharpness       = (cfg && cfg->sharpness >= 0.0f) ? cfg->sharpness
                           : ((frame->flags & WLFSR4_FLAG_SHARPEN) ? frame->sharpness : 0.55f);
     if (sharpness < 0.0f) sharpness = 0.0f;
@@ -869,17 +867,12 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
         return 1;
     }
 
-    // Automatic 30s switching mode removed to avoid conflicts with Root Anti-Throttling & manual choices:
-    // map any legacy WL_FSR_BACKEND_AUTO directly to the device's optimal static backend (Full NPU Async or FSR 3.1).
-    (void)fps_limit;
-    (void)anti_throttle;
-    (void)thermal_headroom;
-    (void)batt_temp_c;
     int is_auto = 0;
     int thermal_cooling = 0;
-    int backend = (requested_backend == WL_FSR_BACKEND_AUTO)
-                  ? (has_supported_npu ? WL_FSR_BACKEND_FSR4_1_FULL_NPU : WL_FSR_BACKEND_FSR3_GPU)
-                  : requested_backend;
+    int backend = requested_backend;
+    if (backend == WL_FSR_BACKEND_AUTO) {
+        backend = has_supported_npu ? WL_FSR_BACKEND_FSR4_1_FULL_NPU : WL_FSR_BACKEND_FSR3_GPU;
+    }
     {
 #if !WL_ENABLE_DEPRECATED_FSR411_FULL
         if (backend == WL_FSR_BACKEND_FSR4_1_FULL_NPU) {

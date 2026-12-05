@@ -391,6 +391,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             public void onDrawerClosed(View drawerView) {
                 if (modernSidebar != null) modernSidebar.onClosed();
                 hideAllSidebarPanels();
+                if (winHandler != null) winHandler.syncConnectedControllers();
                 if (inputControlsView != null && inputControlsView.getVisibility() == View.VISIBLE) {
                     inputControlsView.requestFocus();
                 } else if (xServerView != null) {
@@ -883,6 +884,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             if (xServerView != null) xServerView.onResume();
         }
         if (adpfGameHintManager != null) adpfGameHintManager.onResume();
+        if (winHandler != null) winHandler.syncConnectedControllers();
         startTime = System.currentTimeMillis();
         handler.removeCallbacks(savePlaytimeRunnable);
         handler.postDelayed(savePlaytimeRunnable, SAVE_INTERVAL_MS);
@@ -1682,6 +1684,129 @@ public class XServerDisplayActivity extends AppCompatActivity {
                     editInputControlsCallback = null;
                 }
             });
+
+    private final ActivityResultLauncher<Intent> externalControllerBindingsLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> reloadExternalControllerBindings());
+
+    public static final class SidebarControllerInfo {
+        public final String id;
+        public final String name;
+        public final int slot;
+        public final int bindingCount;
+        public final boolean connected;
+        public final boolean blocked;
+
+        public SidebarControllerInfo(String id, String name, int slot, int bindingCount, boolean connected, boolean blocked) {
+            this.id = id;
+            this.name = name;
+            this.slot = slot;
+            this.bindingCount = bindingCount;
+            this.connected = connected;
+            this.blocked = blocked;
+        }
+    }
+
+    public java.util.List<SidebarControllerInfo> getSidebarExternalControllers() {
+        java.util.ArrayList<SidebarControllerInfo> list = new java.util.ArrayList<>();
+        ControlsProfile activeProfile = inputControlsView != null ? inputControlsView.getProfile() : null;
+        java.util.ArrayList<ExternalController> connected = ExternalController.getControllers(true);
+        java.util.HashSet<String> seenIds = new java.util.HashSet<>();
+
+        for (ExternalController ctrl : connected) {
+            String id = ctrl.getId();
+            if (id == null) continue;
+            seenIds.add(id);
+            boolean blocked = ExternalController.isBlocked(id);
+            int slot = (!blocked && winHandler != null) ? winHandler.getAssignedSlot(ctrl.getDeviceId()) : -1;
+            int bindings = 0;
+            if (activeProfile != null) {
+                ExternalController mapped = activeProfile.getController(id);
+                if (mapped != null) bindings = mapped.getControllerBindingCount();
+            }
+            list.add(new SidebarControllerInfo(id, ctrl.getName(), slot, bindings, true, blocked));
+        }
+
+        if (activeProfile != null) {
+            for (ExternalController saved : activeProfile.loadControllers()) {
+                if (saved == null || saved.getId() == null || seenIds.contains(saved.getId())) continue;
+                seenIds.add(saved.getId());
+                list.add(new SidebarControllerInfo(
+                        saved.getId(),
+                        saved.getName(),
+                        -1,
+                        saved.getControllerBindingCount(),
+                        saved.isConnected(),
+                        ExternalController.isBlocked(saved.getId())
+                ));
+            }
+        }
+        return list;
+    }
+
+    public void rescanSidebarControllers() {
+        if (winHandler != null) {
+            winHandler.rescanControllers();
+        }
+        if (modernSidebar != null) {
+            modernSidebar.onRuntimeStatusChanged();
+        }
+    }
+
+    public void toggleSidebarControllerBlocked(String controllerId) {
+        if (controllerId == null || controllerId.isEmpty() || ExternalController.WILDCARD_ID.equals(controllerId)) return;
+        ExternalController.setBlocked(controllerId, !ExternalController.isBlocked(controllerId));
+        rescanSidebarControllers();
+    }
+
+    public void openSidebarControllerBindings(String controllerId) {
+        if (inputControlsManager == null) return;
+        ControlsProfile profile = inputControlsView != null ? inputControlsView.getProfile() : null;
+        if (profile == null) {
+            ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles(true);
+            for (ControlsProfile candidate : profiles) {
+                if ("External Controller".equalsIgnoreCase(candidate.getName())) {
+                    profile = candidate;
+                    break;
+                }
+            }
+            if (profile == null) {
+                profile = !profiles.isEmpty() ? profiles.get(0) : inputControlsManager.createProfile("External Controller");
+            }
+            if (profile != null && inputControlsView != null) {
+                // Attach the profile for physical controller bindings without forcing touch overlay on
+                boolean prevShowTouch = preferences.getBoolean("show_touchscreen_controls_enabled", false);
+                inputControlsView.setShowTouchscreenControls(prevShowTouch);
+                showInputControls(profile);
+            }
+        }
+        if (profile == null) return;
+        Intent intent = new Intent(this, ExternalControllerBindingsActivity.class);
+        intent.putExtra("profile_id", profile.id);
+        intent.putExtra("controller_id", (controllerId != null && !controllerId.isEmpty())
+                ? controllerId : ExternalController.WILDCARD_ID);
+        externalControllerBindingsLauncher.launch(intent);
+    }
+
+    public void reloadExternalControllerBindings() {
+        if (inputControlsManager != null) {
+            inputControlsManager.loadProfiles(true);
+        }
+        ControlsProfile active = inputControlsView != null ? inputControlsView.getProfile() : null;
+        if (active != null) {
+            active.loadControllers();
+        }
+        if (winHandler != null) {
+            winHandler.rescanControllers();
+        }
+        if (modernSidebar != null) {
+            modernSidebar.onRuntimeStatusChanged();
+        }
+    }
+
+    public void openSidebarVibrationDialog() {
+        showVibrationDialog();
+    }
 
     private String parseShortcutNameFromDesktopFile(File desktopFile) {
         String shortcutName = "";

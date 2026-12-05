@@ -71,12 +71,12 @@ private const val PRIMARY_FSR4_1_FULL_GPU = "fsr4_1_full_gpu"
 
 private val primaryBackendEntries = linkedMapOf(
     PRIMARY_OFF to "Off (Normal Device \u2014 No Spoof)",
-    PRIMARY_FSR4_1_FULL_NPU to "FSR 4.1.1 Full (Hexagon NPU \u2022 Best Quality)",
-    PRIMARY_FSR4_1_LITE_NPU to "FSR 4.1.2 Lite (Hexagon NPU)",
-    PRIMARY_FSR3_GPU to "FSR 3.1 (GPU \u2022 Safe Default)",
-    PRIMARY_SGSR2_GPU to "Snapdragon GSR 2 (Adreno GPU \u2022 Fastest)",
+    PRIMARY_FSR4_1_FULL_NPU to "FSR 4.1.1 Full (Hexagon NPU \u2022 Async)",
+    PRIMARY_FSR4_1_FULL_GPU to "FSR 4.1.1 Full (Adreno GPU)",
+    PRIMARY_FSR4_1_LITE_NPU to "FSR 4.1.2 Lite (Hexagon NPU \u2022 Async)",
     PRIMARY_FSR4_1_LITE_GPU to "FSR 4.1.2 Lite (Adreno GPU)",
-    PRIMARY_FSR4_1_FULL_GPU to "FSR 4.1.1 Full (Adreno GPU)"
+    PRIMARY_FSR3_GPU to "FSR 3.1 (GPU \u2022 Safe Default)",
+    PRIMARY_SGSR2_GPU to "Snapdragon GSR 2 (Adreno GPU \u2022 Fastest)"
 )
 
 private val fsr4HookModeEntries = linkedMapOf(
@@ -118,7 +118,7 @@ private fun toPrimaryId(normMode: String, normBackend: String): String {
 fun Fsr4NpuSettingsCard(
     mode: String,
     power: String,
-    engine: String = Fsr4NpuManager.defaultBackendForDevice(),
+    engine: String = Fsr4NpuManager.BACKEND_AUTO,
     npuSync: String = Fsr4NpuManager.SYNC_ASYNC,
     sharpnessPct: Int = Fsr4NpuManager.DEFAULT_SHARPNESS_PCT,
     antiThrottle: Boolean = false,
@@ -138,9 +138,8 @@ fun Fsr4NpuSettingsCard(
     val normMode = Fsr4NpuManager.normalizeMode(mode)
     val normPower = Fsr4NpuManager.normalizePower(power)
     val normBackend = Fsr4NpuManager.normalizeEngine(engine)
+    val normSync = Fsr4NpuManager.normalizeNpuSync(npuSync)
     val normSharp = Fsr4NpuManager.normalizeSharpnessPct(sharpnessPct)
-    @Suppress("UNUSED_VARIABLE") val ignoredSync = npuSync
-    @Suppress("UNUSED_VARIABLE") val ignoredSyncCb = onNpuSyncChanged
     val selectedGameProfile = remember(context, gameProfile) {
         UpscalerGameModManager.getProfile(context, gameProfile)
     }
@@ -149,9 +148,11 @@ fun Fsr4NpuSettingsCard(
     val enabled = normMode != Fsr4NpuManager.MODE_OFF
     val isNpu = Fsr4NpuManager.isNpuBackend(normBackend)
     val nvidiaSpoofOn = Fsr4NpuManager.usesNvidiaSpoof(normMode)
+    @Suppress("UNUSED_VARIABLE") val ignoredSync = normSync
     @Suppress("UNUSED_VARIABLE") val ignoredAntiThrottle = antiThrottle
     @Suppress("UNUSED_VARIABLE") val ignoredFpsLimit = fpsLimit
     @Suppress("UNUSED_VARIABLE") val ignoredAntiThrottleCb = onAntiThrottleChanged
+    @Suppress("UNUSED_VARIABLE") val ignoredNpuSyncCb = onNpuSyncChanged
 
     var showGamePicker by remember { mutableStateOf(false) }
 
@@ -163,11 +164,11 @@ fun Fsr4NpuSettingsCard(
         normBackend == Fsr4NpuManager.BACKEND_SGSR2_GPU ->
             "Qualcomm Snapdragon Game Super Resolution 2 (3-pass CS) on Adreno GPU \u2014 packed 32-bit YCoCg bandwidth, lowest GPU frame time."
         normBackend == Fsr4NpuManager.BACKEND_FSR4_1_LITE_NPU ->
-            "AMD FSR 4.1.2 Lite INT8 on Hexagon HTP NPU (Async) \u2014 zero-copy AHB native S8 graph, low-power adaptive HTP, direct output write."
+            "AMD FSR 4.1.2 Lite INT8 on Hexagon HTP NPU (Non-Blocking Async) \u2014 zero-copy AHB native S8 graph, GPU-event sync, direct output write."
         normBackend == Fsr4NpuManager.BACKEND_FSR4_1_LITE_GPU ->
             "AMD FSR 4.1.2 Lite INT8 pure Vulkan DP4a compute on Adreno GPU \u2014 direct output write, SPD skip, native Adreno waves."
         normBackend == Fsr4NpuManager.BACKEND_FSR4_1_FULL_NPU ->
-            "AMD FSR 4.1.1 Full INT8 (12-block U-Net) on Hexagon HTP NPU (Async) \u2014 zero-copy AHB native S8 graph, low-power adaptive HTP, fused GPU postpass."
+            "AMD FSR 4.1.1 Full INT8 (12-block U-Net) on Hexagon HTP NPU (Non-Blocking Async) \u2014 zero-copy AHB native S8 graph, GPU-event sync, batched barriers."
         else ->
             "AMD FSR 4.1.1 Full INT8 (28-pass) pure Vulkan DP4a compute on Adreno GPU \u2014 direct output write and SPD skip."
     }

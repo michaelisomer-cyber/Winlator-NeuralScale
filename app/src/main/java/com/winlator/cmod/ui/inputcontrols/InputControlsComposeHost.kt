@@ -101,6 +101,7 @@ interface InputControlsCallbacks {
     fun onExportProfile()
     fun onOpenEditor()
     fun onOpenController(index: Int)
+    fun onAddExternalController()
     fun onToggleControllerBlocked(index: Int)
     fun onRemoveController(index: Int)
 }
@@ -176,7 +177,24 @@ private fun InputControlsScreen(model: InputControlsModel, callbacks: InputContr
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    item { BlockedFilter(showBlocked) { showBlocked = it } }
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = callbacks::onAddExternalController,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Outlined.Add, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add / Configure Controller", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            BlockedFilter(showBlocked) { showBlocked = it }
+                        }
+                    }
                     if (visible.isEmpty()) item { EmptyControllers() }
                     else items(visible, key = { "controller-${it.index}-${it.name}" }) { ControllerCard(it, callbacks) }
                 }
@@ -208,7 +226,24 @@ private fun PortraitContent(model: InputControlsModel, selectedName: String, cal
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        item { BlockedFilter(showBlocked, onShowBlocked) }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = callbacks::onAddExternalController,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Outlined.Add, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add / Configure Controller", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                BlockedFilter(showBlocked, onShowBlocked)
+            }
+        }
         if (visible.isEmpty()) item { EmptyControllers() }
         else items(visible, key = { "controller-${it.index}-${it.name}" }) { ControllerCard(it, callbacks) }
     }

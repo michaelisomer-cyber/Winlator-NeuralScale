@@ -365,9 +365,8 @@ public final class Fsr4NpuManager {
     }
 
     public static String normalizeNpuSync(String raw) {
-        if (raw == null) return SYNC_ASYNC;
-        String s = raw.trim().toLowerCase();
-        return ("sync".equals(s) || "1".equals(s) || "true".equals(s)) ? SYNC_SYNC : SYNC_ASYNC;
+        // Non-blocking GPU-event Async pipelining is strictly superior on both FSR 4.1 Lite & Full.
+        return SYNC_ASYNC;
     }
 
     public static int normalizeSharpnessPct(int pct) {
@@ -399,8 +398,6 @@ public final class Fsr4NpuManager {
     }
 
     public static String resolveNpuSync(Container container, Shortcut shortcut) {
-        // Async pipelined execution is strictly superior (+25-40% FPS & better FPS/W) and
-        // is always used for end users (Sync remains available via WINLATOR_FSR4_NPU_SYNC=1 for debugging).
         return SYNC_ASYNC;
     }
 

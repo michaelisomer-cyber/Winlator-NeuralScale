@@ -76,6 +76,7 @@ public class WinHandler {
     private final GamepadState oscState = new GamepadState();
     private boolean oscActive = false;
     private final GamepadState combinedSlot0 = new GamepadState();
+    private final GamepadState mergedPhysicalState = new GamepadState();
     private String fakeInputBasePath;
     private LocalServerSocket vibrationServer;
     private volatile boolean vibrationRunning = false;
@@ -583,16 +584,63 @@ public void setVibrationEnabledForSlot(int slot, boolean enabled) {
 
     private GamepadState activePhysicalStateFor(int deviceId) {
         ExternalController controller = controllers.get(deviceId);
-        if (controller == null) return null;
         ControlsProfile profile = activity.getInputControlsView() != null
                 ? activity.getInputControlsView().getProfile() : null;
-        if (profile != null) {
-            ExternalController profileController = profile.getController(deviceId);
-            if (profileController != null && profileController.getControllerBindingCount() > 0) {
-                return controller.remappedState;
+        ExternalController profileController = profile != null ? profile.getController(deviceId) : null;
+        if (profileController != null && profileController.getControllerBindingCount() > 0) {
+            mergedPhysicalState.clear();
+            if (controller != null) {
+                mergedPhysicalState.copy(controller.state);
+                // Suppress raw passthrough ONLY for controls that have an explicit custom binding,
+                // so partial remaps never kill unmapped sticks/triggers/buttons or double-fire bound ones.
+                if (profileController.getControllerBinding(com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_X_NEGATIVE) != null
+                        || profileController.getControllerBinding(com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_X_POSITIVE) != null) {
+                    mergedPhysicalState.thumbLX = 0f;
+                }
+                if (profileController.getControllerBinding(com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_Y_NEGATIVE) != null
+                        || profileController.getControllerBinding(com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_Y_POSITIVE) != null) {
+                    mergedPhysicalState.thumbLY = 0f;
+                }
+                if (profileController.getControllerBinding(com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_Z_NEGATIVE) != null
+                        || profileController.getControllerBinding(com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_Z_POSITIVE) != null) {
+                    mergedPhysicalState.thumbRX = 0f;
+                }
+                if (profileController.getControllerBinding(com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_RZ_NEGATIVE) != null
+                        || profileController.getControllerBinding(com.winlator.cmod.inputcontrols.ExternalControllerBinding.AXIS_RZ_POSITIVE) != null) {
+                    mergedPhysicalState.thumbRY = 0f;
+                }
+                if (profileController.getControllerBinding(KeyEvent.KEYCODE_BUTTON_L2) != null) {
+                    mergedPhysicalState.triggerL = 0f;
+                    mergedPhysicalState.setPressed(ExternalController.IDX_BUTTON_L2, false);
+                }
+                if (profileController.getControllerBinding(KeyEvent.KEYCODE_BUTTON_R2) != null) {
+                    mergedPhysicalState.triggerR = 0f;
+                    mergedPhysicalState.setPressed(ExternalController.IDX_BUTTON_R2, false);
+                }
+                if (profileController.getControllerBinding(KeyEvent.KEYCODE_DPAD_UP) != null) mergedPhysicalState.dpad[0] = false;
+                if (profileController.getControllerBinding(KeyEvent.KEYCODE_DPAD_RIGHT) != null) mergedPhysicalState.dpad[1] = false;
+                if (profileController.getControllerBinding(KeyEvent.KEYCODE_DPAD_DOWN) != null) mergedPhysicalState.dpad[2] = false;
+                if (profileController.getControllerBinding(KeyEvent.KEYCODE_DPAD_LEFT) != null) mergedPhysicalState.dpad[3] = false;
+                final int[] btnKeys = {
+                        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X,
+                        KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
+                        KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_START,
+                        KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR,
+                        KeyEvent.KEYCODE_BUTTON_MODE
+                };
+                for (int key : btnKeys) {
+                    if (profileController.getControllerBinding(key) != null) {
+                        int idx = key == KeyEvent.KEYCODE_BUTTON_MODE
+                                ? ExternalController.IDX_BUTTON_GUIDE
+                                : ExternalController.getButtonIdxByKeyCode(key);
+                        if (idx >= 0) mergedPhysicalState.setPressed(idx, false);
+                    }
+                }
             }
+            mergedPhysicalState.merge(profileController.remappedState);
+            return mergedPhysicalState;
         }
-        return controller.state;
+        return controller != null ? controller.state : null;
     }
 
     private void publishSlot0Locked() {
@@ -655,12 +703,42 @@ public void setVibrationEnabledForSlot(int slot, boolean enabled) {
         }
     }
 
+    public void rescanControllers() {
+        synchronized (slotLock) {
+            for (int i = 0; i < MAX_CONTROLLERS; i++) {
+                int owner = physicalSlotOwner[i];
+                if (owner >= 0) {
+                    android.view.InputDevice dev = android.view.InputDevice.getDevice(owner);
+                    if (dev == null || !ExternalController.isGameController(dev)) {
+                        releaseSlotLocked(owner);
+                    }
+                }
+            }
+        }
+        syncConnectedControllers();
+        synchronized (slotLock) {
+            publishSlot0Locked();
+        }
+    }
+
+    public int getAssignedSlot(int deviceId) {
+        synchronized (slotLock) {
+            for (int i = 0; i < MAX_CONTROLLERS; i++) {
+                if (physicalSlotOwner[i] == deviceId) return i;
+            }
+            return -1;
+        }
+    }
+
     public void sendGamepadState(ExternalController controller) {
         if (controller == null) return;
         synchronized (slotLock) {
             int deviceId = controller.getDeviceId();
             if (deviceId < 0) return;
-            controllers.put(deviceId, controller);
+            if (!controllers.containsKey(deviceId)) {
+                ExternalController raw = ExternalController.getController(deviceId);
+                controllers.put(deviceId, raw != null ? raw : controller);
+            }
             int slot = assignPhysicalSlotLocked(deviceId);
             if (slot < 0) return;
 

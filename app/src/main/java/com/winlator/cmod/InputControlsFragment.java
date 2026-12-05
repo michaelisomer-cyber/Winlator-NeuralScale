@@ -239,6 +239,11 @@ public class InputControlsFragment extends Fragment {
             }
 
             @Override
+            public void onAddExternalController() {
+                openUniversalExternalController();
+            }
+
+            @Override
             public void onToggleControllerBlocked(int index) {
                 if (index < 0 || index >= visibleControllers.size()) return;
                 String id = visibleControllers.get(index).getId();
@@ -352,16 +357,36 @@ public class InputControlsFragment extends Fragment {
         requireActivity().overridePendingTransition(R.anim.winz_screen_enter, R.anim.winz_screen_exit);
     }
 
-    private void openController(int index) {
-        if (currentProfile == null) {
-            showNoProfileToast();
-            return;
+    private ControlsProfile ensureActiveProfileForController() {
+        if (currentProfile != null) return currentProfile;
+        ArrayList<ControlsProfile> profiles = manager.getProfiles(true);
+        if (!profiles.isEmpty()) {
+            currentProfile = profiles.get(0);
+        } else {
+            currentProfile = manager.createProfile("External Controller");
         }
+        refreshCompose();
+        return currentProfile;
+    }
+
+    private void openUniversalExternalController() {
+        ControlsProfile profile = ensureActiveProfileForController();
+        if (profile == null) return;
+        Intent intent = new Intent(requireContext(), ExternalControllerBindingsActivity.class);
+        intent.putExtra("profile_id", profile.id);
+        intent.putExtra("controller_id", ExternalController.WILDCARD_ID);
+        startActivity(intent);
+        requireActivity().overridePendingTransition(R.anim.winz_screen_enter, R.anim.winz_screen_exit);
+    }
+
+    private void openController(int index) {
+        ControlsProfile profile = ensureActiveProfileForController();
+        if (profile == null) return;
         if (index < 0 || index >= visibleControllers.size()) return;
         ExternalController controller = visibleControllers.get(index);
         if (ExternalController.isBlocked(controller.getId())) return;
         Intent intent = new Intent(requireContext(), ExternalControllerBindingsActivity.class);
-        intent.putExtra("profile_id", currentProfile.id);
+        intent.putExtra("profile_id", profile.id);
         intent.putExtra("controller_id", controller.getId());
         startActivity(intent);
         requireActivity().overridePendingTransition(R.anim.winz_screen_enter, R.anim.winz_screen_exit);

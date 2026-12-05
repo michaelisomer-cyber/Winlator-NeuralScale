@@ -118,8 +118,8 @@ private val sections = listOf(
 @Composable
 private fun Sidebar(state: ModernSidebarController) {
     LaunchedEffect(state.opened, state.selected) {
-        while (state.opened && (state.selected == R.id.LLSubGraphics || state.selected == R.id.LLSubFPS)) {
-            kotlinx.coroutines.delay(500L)
+        while (state.opened && (state.selected == R.id.LLSubGraphics || state.selected == R.id.LLSubFPS || state.selected == R.id.LLSubInput)) {
+            kotlinx.coroutines.delay(if (state.selected == R.id.LLSubInput) 1200L else 500L)
             state.refresh()
         }
     }
@@ -178,6 +178,7 @@ private fun Sidebar(state: ModernSidebarController) {
                             RootThermalCard(state, revision)
                         }
                         if (panel == R.id.LLSubScreen) FullscreenModeSelector(state)
+                        if (panel == R.id.LLSubInput) ExternalControllersCard(state, revision)
                         if (source is ViewGroup)
                             LegacyFields(source, revision, true, state::refresh,
                                 stringResource(section.label),
@@ -347,6 +348,155 @@ private fun FullscreenModeSelector(state: ModernSidebarController) {
 }
 
 @Composable
+private fun ExternalControllersCard(state: ModernSidebarController, revision: Int) {
+    val controllers = remember(revision) { state.activity.sidebarExternalControllers }
+    val activeCount = controllers.count { it.connected && !it.blocked }
+
+    Surface(
+        shape = WinZShapes.Medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, hairlineColor())
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Outlined.SportsEsports, null, modifier = Modifier.size(20.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "External Controllers",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        if (activeCount > 0) "$activeCount connected \u2022 Native Xbox 360 ready"
+                        else "No controller detected \u2022 Pair or tap Rescan",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (activeCount > 0) Color(0xFF81C995) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (controllers.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    controllers.forEach { ctrl ->
+                        val isWildcard = ctrl.id == com.winlator.cmod.inputcontrols.ExternalController.WILDCARD_ID
+                        val statusText = when {
+                            ctrl.blocked -> "Blocked"
+                            isWildcard -> if (ctrl.bindingCount > 0) "Universal \u2022 ${ctrl.bindingCount} bindings" else "Universal mapping"
+                            ctrl.slot >= 0 -> "Player ${ctrl.slot + 1}" + if (ctrl.bindingCount > 0) " \u2022 ${ctrl.bindingCount} custom" else " \u2022 Native"
+                            ctrl.connected -> "Connected" + if (ctrl.bindingCount > 0) " \u2022 ${ctrl.bindingCount} custom" else ""
+                            else -> "Disconnected \u2022 ${ctrl.bindingCount} custom"
+                        }
+                        Surface(
+                            onClick = {
+                                if (!ctrl.blocked) {
+                                    state.activity.openSidebarControllerBindings(ctrl.id)
+                                    state.refresh()
+                                }
+                            },
+                            shape = WinZShapes.Small,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, hairlineColor())
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        ctrl.name ?: "External Controller",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        statusText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        color = if (ctrl.blocked) MaterialTheme.colorScheme.error
+                                        else if (ctrl.connected) Color(0xFF81C995)
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (!isWildcard) {
+                                    FilterChip(
+                                        selected = ctrl.blocked,
+                                        onClick = {
+                                            state.activity.toggleSidebarControllerBlocked(ctrl.id)
+                                            state.refresh()
+                                        },
+                                        label = {
+                                            Text(
+                                                if (ctrl.blocked) "Unblock" else "Block",
+                                                fontSize = 10.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        state.activity.openSidebarControllerBindings(
+                            com.winlator.cmod.inputcontrols.ExternalController.WILDCARD_ID
+                        )
+                        state.refresh()
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    shape = WinZShapes.Small
+                ) {
+                    Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add / Map", maxLines = 1, fontSize = 11.sp)
+                }
+                OutlinedButton(
+                    onClick = {
+                        state.activity.rescanSidebarControllers()
+                        state.refresh()
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    shape = WinZShapes.Small
+                ) {
+                    Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Rescan", maxLines = 1, fontSize = 11.sp)
+                }
+            }
+
+            OutlinedButton(
+                onClick = { state.activity.openSidebarVibrationDialog() },
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                shape = WinZShapes.Small
+            ) {
+                Icon(Icons.Outlined.Vibration, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Controller Vibration Slots", maxLines = 1, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
 private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
     val mgr = com.winlator.cmod.core.Fsr4NpuManager::class.java
     @Suppress("UNUSED_VARIABLE") val _keep = mgr
@@ -436,7 +586,7 @@ private fun Fsr4NpuCard(state: ModernSidebarController, revision: Int) {
                 )
             }
 
-            // Live mid-game mode switcher
+            // Live mid-game mode switcher (NPU modes always run non-blocking Async)
             backendRows.forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     row.forEach { (id, label) ->

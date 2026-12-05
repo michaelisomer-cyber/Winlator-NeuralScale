@@ -558,45 +558,47 @@ public class InputControlsView extends View {
 
     @Override
     public boolean onGenericMotionEvent(MotionEvent event) {
-
-        Log.d("InputControlsView", "Motion event received. Source: " + event.getSource());
-        Log.d("InputControlsView", "Device ID: " + event.getDeviceId());
-        Log.d("InputControlsView", "Profile is " + (profile != null ? "set" : "null"));
-
-
         if (!editMode && profile != null) {
-            // Retrieve the associated controller for this event
             ExternalController controller = profile.getController(event.getDeviceId());
-
-            if (controller != null && controller.updateStateFromMotionEvent(event)) {
-                // Process L2 and R2 button bindings
+            if (controller != null && controller.getControllerBindingCount() > 0
+                    && controller.updateStateFromMotionEvent(event)) {
                 ExternalControllerBinding controllerBinding;
+                boolean anyMappedAxis = false;
 
-                // L2 button
+                // L2 / R2 trigger bindings
                 controllerBinding = controller.getControllerBinding(KeyEvent.KEYCODE_BUTTON_L2);
                 if (controllerBinding != null) {
+                    anyMappedAxis = true;
                     handleInputEvent(controller, controllerBinding.getBinding(), controller.state.isPressed(ExternalController.IDX_BUTTON_L2));
                 }
-
-                // R2 button
                 controllerBinding = controller.getControllerBinding(KeyEvent.KEYCODE_BUTTON_R2);
                 if (controllerBinding != null) {
+                    anyMappedAxis = true;
                     handleInputEvent(controller, controllerBinding.getBinding(), controller.state.isPressed(ExternalController.IDX_BUTTON_R2));
                 }
 
-                Log.d("InputEvent", "Event source: " + event.getSource());
-                Log.d("InputEvent", "Device ID: " + event.getDeviceId());
-                Log.d("InputEvent", "Action: " + event.getAction());
+                // Check whether any stick or hat axis has an explicit binding in this profile
+                final int[] axes = {
+                        MotionEvent.AXIS_X, MotionEvent.AXIS_Y,
+                        MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
+                        MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y
+                };
+                for (int axis : axes) {
+                    if (controller.getControllerBinding(ExternalControllerBinding.getKeyCodeForAxis(axis, (byte) -1)) != null
+                            || controller.getControllerBinding(ExternalControllerBinding.getKeyCodeForAxis(axis, (byte) 1)) != null) {
+                        anyMappedAxis = true;
+                        break;
+                    }
+                }
 
-                // Process joystick inputs for mouse movement and other bindings
-                processJoystickInput(controller);
-
-                // Return true to indicate the motion event was handled
-                return true;
+                if (anyMappedAxis) {
+                    processJoystickInput(controller);
+                }
+                // Always return false so WinHandler still receives raw unmapped stick/trigger motion;
+                // WinHandler.activePhysicalStateFor() suppresses any axis/trigger that was remapped here.
+                return false;
             }
         }
-
-        // Pass the event to the super method if not handled
         return super.onGenericMotionEvent(event);
     }
 

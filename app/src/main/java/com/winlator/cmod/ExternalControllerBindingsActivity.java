@@ -35,12 +35,23 @@ public class ExternalControllerBindingsActivity extends AppCompatActivity {
         Intent intent = getIntent();
         int profileId = intent.getIntExtra("profile_id", 0);
         profile = InputControlsManager.loadProfile(this, ControlsProfile.getProfileFile(this, profileId));
+        if (profile == null) {
+            finish();
+            return;
+        }
         String controllerId = intent.getStringExtra("controller_id");
+        if (controllerId == null || controllerId.isEmpty()) {
+            controllerId = ExternalController.WILDCARD_ID;
+        }
 
         controller = profile.getController(controllerId);
         if (controller == null) {
             controller = profile.addController(controllerId);
             profile.save();
+        }
+        if (controller == null) {
+            finish();
+            return;
         }
 
         refreshBindings();
@@ -48,8 +59,10 @@ public class ExternalControllerBindingsActivity extends AppCompatActivity {
                 Arrays.asList(Binding.keyboardBindingLabels()),
                 Arrays.asList(Binding.mouseBindingLabels()),
                 Arrays.asList(Binding.gamepadBindingLabels()));
+        String displayTitle = controller.getName() != null && !controller.getName().isEmpty()
+                ? controller.getName() : ExternalController.WILDCARD_NAME;
         setContentView(ExternalControllerBindingsComposeHost.create(
-                this, controller.getName(), screenState, labels,
+                this, displayTitle, screenState, labels,
                 new ExternalControllerBindingsCallbacks() {
                     @Override
                     public void onBack() {
@@ -83,7 +96,80 @@ public class ExternalControllerBindingsActivity extends AppCompatActivity {
                             refreshBindings();
                         }
                     }
+
+                    @Override
+                    public void onAddControl(int keyCode) {
+                        updateControllerBinding(keyCode, defaultXboxBindingFor(keyCode));
+                    }
+
+                    @Override
+                    public void onLoadXboxDefaults() {
+                        loadStandardXboxDefaults();
+                    }
+
+                    @Override
+                    public void onClearAll() {
+                        while (controller.getControllerBindingCount() > 0) {
+                            controller.removeControllerBinding(controller.getControllerBindingAt(0));
+                        }
+                        profile.save();
+                        refreshBindings();
+                    }
                 }));
+    }
+
+    private static Binding defaultXboxBindingFor(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BUTTON_A: return Binding.GAMEPAD_BUTTON_A;
+            case KeyEvent.KEYCODE_BUTTON_B: return Binding.GAMEPAD_BUTTON_B;
+            case KeyEvent.KEYCODE_BUTTON_X: return Binding.GAMEPAD_BUTTON_X;
+            case KeyEvent.KEYCODE_BUTTON_Y: return Binding.GAMEPAD_BUTTON_Y;
+            case KeyEvent.KEYCODE_BUTTON_L1: return Binding.GAMEPAD_BUTTON_L1;
+            case KeyEvent.KEYCODE_BUTTON_R1: return Binding.GAMEPAD_BUTTON_R1;
+            case KeyEvent.KEYCODE_BUTTON_L2: return Binding.GAMEPAD_BUTTON_L2;
+            case KeyEvent.KEYCODE_BUTTON_R2: return Binding.GAMEPAD_BUTTON_R2;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return Binding.GAMEPAD_BUTTON_SELECT;
+            case KeyEvent.KEYCODE_BUTTON_START: return Binding.GAMEPAD_BUTTON_START;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL: return Binding.GAMEPAD_BUTTON_L3;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR: return Binding.GAMEPAD_BUTTON_R3;
+            case KeyEvent.KEYCODE_DPAD_UP: return Binding.GAMEPAD_DPAD_UP;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return Binding.GAMEPAD_DPAD_RIGHT;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return Binding.GAMEPAD_DPAD_DOWN;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return Binding.GAMEPAD_DPAD_LEFT;
+            case ExternalControllerBinding.AXIS_X_NEGATIVE: return Binding.GAMEPAD_LEFT_THUMB_LEFT;
+            case ExternalControllerBinding.AXIS_X_POSITIVE: return Binding.GAMEPAD_LEFT_THUMB_RIGHT;
+            case ExternalControllerBinding.AXIS_Y_NEGATIVE: return Binding.GAMEPAD_LEFT_THUMB_UP;
+            case ExternalControllerBinding.AXIS_Y_POSITIVE: return Binding.GAMEPAD_LEFT_THUMB_DOWN;
+            case ExternalControllerBinding.AXIS_Z_NEGATIVE: return Binding.GAMEPAD_RIGHT_THUMB_LEFT;
+            case ExternalControllerBinding.AXIS_Z_POSITIVE: return Binding.GAMEPAD_RIGHT_THUMB_RIGHT;
+            case ExternalControllerBinding.AXIS_RZ_NEGATIVE: return Binding.GAMEPAD_RIGHT_THUMB_UP;
+            case ExternalControllerBinding.AXIS_RZ_POSITIVE: return Binding.GAMEPAD_RIGHT_THUMB_DOWN;
+            default: return Binding.NONE;
+        }
+    }
+
+    private void loadStandardXboxDefaults() {
+        final int[] allKeys = {
+                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
+                KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
+                KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR,
+                KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT,
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                ExternalControllerBinding.AXIS_Y_NEGATIVE, ExternalControllerBinding.AXIS_Y_POSITIVE,
+                ExternalControllerBinding.AXIS_X_NEGATIVE, ExternalControllerBinding.AXIS_X_POSITIVE,
+                ExternalControllerBinding.AXIS_RZ_NEGATIVE, ExternalControllerBinding.AXIS_RZ_POSITIVE,
+                ExternalControllerBinding.AXIS_Z_NEGATIVE, ExternalControllerBinding.AXIS_Z_POSITIVE
+        };
+        for (int key : allKeys) {
+            if (controller.getControllerBinding(key) == null) {
+                ExternalControllerBinding b = new ExternalControllerBinding();
+                b.setKeyCode(key);
+                b.setBinding(defaultXboxBindingFor(key));
+                controller.addControllerBinding(b);
+            }
+        }
+        profile.save();
+        refreshBindings();
     }
 
     private void refreshBindings() {
